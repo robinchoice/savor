@@ -303,6 +303,15 @@ test('remote devices can create projects in the projects folder but cannot manag
   assert.equal(await page.locator('text=Devices & remote access').count(), 0)
   assert.equal(await page.locator('text=Forget this computer').count(), 1)
   await page.click('.account-dialog >> text=Done')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.click('.account')
+  const forget = await page.locator('.account-dialog button:has-text("Forget this computer")').boundingBox()
+  for (const part of ['a', '.band']) {
+    const box = await page.locator(`.account-dialog .absender ${part}`).boundingBox()
+    assert.ok(box.y + box.height <= forget.y || box.x + box.width <= forget.x, `regression: the sender's ${part} overlaps the footer buttons on a phone`)
+  }
+  await page.click('.account-dialog >> text=Done')
+  await page.setViewportSize({ width: 1400, height: 900 })
   await page.click('text=Projects')
   await page.waitForSelector('text=Your projects')
   assert.equal(await page.locator('text=Start new project').count(), 1)
