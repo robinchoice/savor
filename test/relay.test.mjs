@@ -309,20 +309,23 @@ test('the live preview streams through the tunnel', async () => {
   assert.match(await page.getAttribute('img.screen', 'src'), /^data:image\/jpeg;base64,/)
 })
 
-test('remote devices can create projects in the projects folder but cannot manage devices or open other folders', async () => {
-  await page.click('.account')
-  assert.equal(await page.locator('text=Devices & remote access').count(), 0)
-  assert.equal(await page.locator('text=Forget this computer').count(), 1)
-  await page.click('.account-dialog >> text=Done')
+test("regression: the account dialog's sender overlaps its footer buttons on a phone", async () => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.click('.account')
   const forget = await page.locator('.account-dialog button:has-text("Forget this computer")').boundingBox()
   for (const part of ['a', '.band']) {
     const box = await page.locator(`.account-dialog .absender ${part}`).boundingBox()
-    assert.ok(box.y + box.height <= forget.y || box.x + box.width <= forget.x, `regression: the sender's ${part} overlaps the footer buttons on a phone`)
+    assert.ok(box.y + box.height <= forget.y || box.x + box.width <= forget.x, `the sender's ${part} overlaps the footer buttons on a phone`)
   }
   await page.click('.account-dialog >> text=Done')
   await page.setViewportSize({ width: 1400, height: 900 })
+})
+
+test('remote devices can create projects in the projects folder but cannot manage devices or open other folders', async () => {
+  await page.click('.account')
+  assert.equal(await page.locator('text=Devices & remote access').count(), 0)
+  assert.equal(await page.locator('text=Forget this computer').count(), 1)
+  await page.click('.account-dialog >> text=Done')
   await page.click('text=Projects')
   await page.waitForSelector('text=Your projects')
   assert.equal(await page.locator('text=Start new project').count(), 1)

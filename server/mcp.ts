@@ -291,7 +291,7 @@ function buildServer(p: Project, tid: string) {
     inputSchema: {
       id: z.string(),
       since: z.iso.datetime({ offset: true }).optional().describe('Only runs that started at or after this ISO time'),
-      limit: z.number().int().min(1).optional().describe('At most this many runs, newest first'),
+      limit: z.number().int().min(1).optional().describe('At most this many runs, newest first (default 50, also with since)'),
     },
   }, async ({ id, since, limit }) => ok(runs(p, store.getWorkflow(p, id), undefined, limit, since)))
 
