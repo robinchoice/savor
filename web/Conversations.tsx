@@ -952,7 +952,7 @@ export function ThreadView({ project, threadId, back, next, siblings, plain }: {
     return data.messages.filter((m) => (m.text ?? '').toLowerCase().includes(q) || m.approval?.title.toLowerCase().includes(q)).map((m) => m.id)
   }, [find.open, find.q, data?.messages])
   const currentMatch = matches.length ? matches[((find.at % matches.length) + matches.length) % matches.length] : null
-  const matchSet = new Set(matches)
+  const matchSet = useMemo(() => new Set(matches), [matches])
   useEffect(() => {
     if (currentMatch) document.getElementById(`msg-${currentMatch}`)?.scrollIntoView({ block: 'center' })
   }, [currentMatch])

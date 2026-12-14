@@ -18,6 +18,7 @@ const HANDSHAKE_MS = Number(process.env.SAVOR_TUNNEL_HANDSHAKE_MS ?? 10_000)
 // how long it may stay silent; a relay that doesn't (an older one) gets no pings.
 const PING_MS = Number(process.env.SAVOR_RELAY_PING_MS ?? 25_000)
 const MIN_PONG_MS = 3000
+const MAX_PONG_MS = 300_000
 
 let socket: WebSocket | null = null
 let status: Status = { state: 'off' }
@@ -97,9 +98,10 @@ function connect(url: string) {
       const m = JSON.parse(String(ev.data))
       if (m.t === 'ready') {
         clearTimeout(login)
+        const silentMs = Math.min(Math.max(m.pong, MIN_PONG_MS), MAX_PONG_MS)
         if (typeof m.pong === 'number' && !hbTimer)
           hbTimer = setInterval(() => {
-            const overdue = Date.now() - lastSeen > Math.min(Math.max(m.pong, MIN_PONG_MS), 300_000)
+            const overdue = Date.now() - lastSeen > silentMs
             if (overdue && stale) {
               ws.close()
               return closed('The relay stopped answering.')

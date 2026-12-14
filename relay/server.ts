@@ -102,14 +102,10 @@ function acceptDaemon(socket: WebSocket) {
   const { challenge, verify } = relayChallenge()
   send(socket, challenge)
   let id: string | null = null
-  let pinging = false
-  let pingTimer: NodeJS.Timeout | undefined
   // Every frame proves the socket is alive; only a daemon that has pinged at least once is held to
   // the ping deadline, so older daemons that never ping stay connected as before.
-  const markAlive = () => {
-    clearTimeout(pingTimer)
-    if (pinging) pingTimer = setTimeout(() => socket.close(4408, 'ping timeout'), PING_TIMEOUT_MS)
-  }
+  let pingTimer: NodeJS.Timeout | undefined
+  const markAlive = () => pingTimer?.refresh()
   const authTimer = setTimeout(() => socket.close(4408, 'auth timeout'), HANDSHAKE_MS)
 
   socket.on('message', (raw) => {
@@ -140,7 +136,7 @@ function acceptDaemon(socket: WebSocket) {
       return send(socket, { t: 'ready', id, pong: PONG_MS })
     }
     if (m.t === 'ping') {
-      pinging = true
+      pingTimer ??= setTimeout(() => socket.close(4408, 'ping timeout'), PING_TIMEOUT_MS)
       send(socket, { t: 'pong' })
       return markAlive()
     }

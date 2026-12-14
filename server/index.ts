@@ -1062,7 +1062,8 @@ const listWorkflows = (p: store.Project, threads = store.listThreads(p)) => {
   }
   return store.listWorkflows(p).map((wf) => {
     const from = wf.threadId ? byId.get(wf.threadId) : undefined
-    return { ...wf, nextRunAt: nextRun(wf), lastRun: runs(p, { ...wf, skipped: [] }, ran.get(wf.id) ?? [], 1)[0] ?? null, month: month(p, wf, ran.get(wf.id) ?? []), thread: from ? { id: from.id, title: from.summary ?? from.title } : null }
+    const mine = ran.get(wf.id) ?? []
+    return { ...wf, nextRunAt: nextRun(wf), lastRun: runs(p, { ...wf, skipped: [] }, mine, 1)[0] ?? null, month: month(p, wf, mine), thread: from ? { id: from.id, title: from.summary ?? from.title } : null }
   })
 }
 route('GET', '/projects/:pid/workflows', (params) => listWorkflows(project(params)))
