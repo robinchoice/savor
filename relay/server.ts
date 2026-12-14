@@ -21,6 +21,10 @@ const WEB = process.env.RELAY_WEB_DIR ?? [path.join(HERE, '..', 'dist', 'web'), 
 // Only behind a reverse proxy (Caddy, nginx) is X-Forwarded-For the client's address.
 const TRUST_PROXY = process.env.RELAY_TRUST_PROXY === '1'
 const HANDSHAKE_MS = Number(process.env.RELAY_HANDSHAKE_TIMEOUT_MS ?? 10_000)
+// Daemons ping to notice a dead socket on their side; `pong` in `ready` tells them how long they may
+// wait for an answer. Sockets that never ping (daemons on older versions) are never timed out.
+const PONG_MS = Number(process.env.RELAY_PONG_MS ?? 45_000)
+const PING_TIMEOUT_MS = Number(process.env.RELAY_PING_TIMEOUT_MS ?? 75_000)
 const MAX_DAEMONS = Number(process.env.RELAY_MAX_DAEMONS ?? 5000)
 const MAX_DEVICES_PER_DAEMON = 32
 const MAX_DEVICES_PER_IP_PER_DAEMON = 8
@@ -98,6 +102,14 @@ function acceptDaemon(socket: WebSocket) {
   const { challenge, verify } = relayChallenge()
   send(socket, challenge)
   let id: string | null = null
+  let pinging = false
+  let pingTimer: NodeJS.Timeout | undefined
+  // Every frame proves the socket is alive; only a daemon that has pinged at least once is held to
+  // the ping deadline, so older daemons that never ping stay connected as before.
+  const markAlive = () => {
+    clearTimeout(pingTimer)
+    if (pinging) pingTimer = setTimeout(() => socket.close(4408, 'ping timeout'), PING_TIMEOUT_MS)
+  }
   const authTimer = setTimeout(() => socket.close(4408, 'auth timeout'), HANDSHAKE_MS)
 
   socket.on('message', (raw) => {
@@ -125,8 +137,14 @@ function acceptDaemon(socket: WebSocket) {
         old.socket.close(4409, 'replaced')
         for (const device of old.devices.values()) device.socket.close(4503, 'daemon reconnected')
       }
-      return send(socket, { t: 'ready', id })
+      return send(socket, { t: 'ready', id, pong: PONG_MS })
     }
+    if (m.t === 'ping') {
+      pinging = true
+      send(socket, { t: 'pong' })
+      return markAlive()
+    }
+    markAlive()
     if (typeof m.c !== 'string') return
     const device = daemons.get(id)?.devices.get(m.c)
     if (!device) return
@@ -139,6 +157,7 @@ function acceptDaemon(socket: WebSocket) {
 
   socket.on('close', () => {
     clearTimeout(authTimer)
+    clearTimeout(pingTimer)
     const d = id ? daemons.get(id) : null
     if (!d || d.socket !== socket) return
     daemons.delete(id!)

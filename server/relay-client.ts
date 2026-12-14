@@ -13,6 +13,11 @@ import { emit } from './events.js'
 type Status = { state: 'off' | 'connecting' | 'online' | 'error'; error?: string; id?: string }
 
 const HANDSHAKE_MS = Number(process.env.SAVOR_TUNNEL_HANDSHAKE_MS ?? 10_000)
+// A silent but ESTABLISHED socket (network switch, suspend, dropped carrier) fires no close event,
+// so the daemon pings the relay and gives up when nothing comes back. The relay announces in `ready`
+// how long it may stay silent; a relay that doesn't (an older one) gets no pings.
+const PING_MS = Number(process.env.SAVOR_RELAY_PING_MS ?? 25_000)
+const MIN_PONG_MS = 3000
 
 let socket: WebSocket | null = null
 let status: Status = { state: 'off' }
@@ -66,8 +71,14 @@ function connect(url: string) {
   setStatus({ state: 'connecting' })
   const ws = new WebSocket(`${url.replace(/^http/, 'ws').replace(/\/$/, '')}/daemon`)
   socket = ws
+  let hbTimer: NodeJS.Timeout | undefined
+  let lastSeen = Date.now()
+  // A busy moment (parsing a huge upload) can starve the event loop long enough that the check below
+  // runs before the queued relay frames do. Only two silent ticks in a row count as a dead relay.
+  let stale = false
   const closed = (reason: string) => {
     clearTimeout(login)
+    clearInterval(hbTimer)
     if (socket !== ws) return
     socket = null
     for (const c of conns.values()) c.dispose()
@@ -81,9 +92,22 @@ function connect(url: string) {
   const login = setTimeout(() => (ws.close(), closed('The relay did not answer.')), HANDSHAKE_MS)
   ws.onmessage = (ev) => {
     if (socket !== ws) return
+    lastSeen = Date.now()
     try {
       const m = JSON.parse(String(ev.data))
-      if (m.t === 'ready') clearTimeout(login)
+      if (m.t === 'ready') {
+        clearTimeout(login)
+        if (typeof m.pong === 'number' && !hbTimer)
+          hbTimer = setInterval(() => {
+            const overdue = Date.now() - lastSeen > Math.min(Math.max(m.pong, MIN_PONG_MS), 300_000)
+            if (overdue && stale) {
+              ws.close()
+              return closed('The relay stopped answering.')
+            }
+            stale = overdue
+            if (ws.readyState === ws.OPEN) ws.send('{"t":"ping"}')
+          }, PING_MS)
+      }
       onRelayMessage(ws, m)
     } catch (e) {
       console.error('relay message rejected:', (e as Error).message)

@@ -11,7 +11,18 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
+import { WebSocketServer } from 'ws'
 import * as tunnel from '../shared/tunnel.ts'
+
+// Heartbeat timings: the daemon pings often and both sides give up quickly, so the tests notice a
+// dead socket without waiting minutes. Every spawned relay and daemon inherits these.
+process.env.SAVOR_RELAY_PING_MS = '400'
+// High enough that the daemon survives event-loop stalls (parsing a 20 MB upload) without cutting
+// a healthy connection; the silent relay in the regression test advertises its own shorter pong.
+process.env.RELAY_PONG_MS = '8000'
+// Generous next to the ping interval: the daemon's event loop stalls for seconds while it resizes
+// a message full of photos, and a relay that cuts it off mid-upload is not what this tests.
+process.env.RELAY_PING_TIMEOUT_MS = '8000'
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'savor-relay-'))
@@ -619,6 +630,59 @@ test('a relay that accepts but never answers does not leave the daemon connectin
     await local('PUT', '/relay', { url: relayBase, enabled: true })
     await until(async () => (await local('GET', '/relay')).state === 'online')
   }
+})
+
+// regression: the daemon showed "online" on a socket no network delivered to anymore (a switched
+// WLAN, suspend, a dropped carrier), and devices got "daemon offline" while it never reconnected.
+test('regression: a silent relay socket is noticed and the daemon reconnects', async () => {
+  // A relay that logs the daemon in and then answers nothing, like a socket the old network kept
+  // ESTABLISHED after the laptop moved to a new WLAN.
+  const wss = new WebSocketServer({ port: 0 })
+  let logins = 0
+  wss.on('connection', (ws) => {
+    const { challenge, verify } = tunnel.relayChallenge()
+    ws.send(JSON.stringify(challenge))
+    // Logs the daemon in, then answers nothing, not even its pings.
+    ws.on('message', (raw) => {
+      let m
+      try {
+        m = JSON.parse(String(raw))
+      } catch {
+        return
+      }
+      if (m.t !== 'auth') return
+      if (!verify(tunnel.publicKey(m.pk), m.mac)) return ws.close(4400, 'no')
+      logins++
+      ws.send(JSON.stringify({ t: 'ready', id: 'silent-relay', pong: 1200 }))
+    })
+  })
+  try {
+    await local('PUT', '/relay', { url: `http://127.0.0.1:${wss.address().port}`, enabled: true })
+    await until(async () => (await local('GET', '/relay')).state === 'online')
+    await until(async () => (await local('GET', '/relay')).state === 'error', 15_000)
+    assert.match((await local('GET', '/relay')).error, /stopped answering/)
+    // The daemon gives up on the dead socket and logs in again on its own.
+    await until(() => logins >= 2, 15_000)
+  } finally {
+    wss.close()
+    await local('PUT', '/relay', { url: relayBase, enabled: true })
+    await until(async () => (await local('GET', '/relay')).state === 'online')
+  }
+})
+
+test('the relay closes a daemon socket that stops pinging', async () => {
+  // A daemon that pings and then goes silent: the relay drops the dead socket instead of telling
+  // devices "daemon offline" on its behalf forever.
+  const identity = tunnel.keypair()
+  const ws = socket(relayBase.replace('http', 'ws') + '/daemon')
+  ws.addEventListener('message', (ev) => {
+    const m = JSON.parse(ev.data)
+    if (m.t === 'challenge') ws.send(JSON.stringify({ t: 'auth', pk: tunnel.b64.enc(identity.pk), mac: tunnel.answerChallenge(identity, m), v: '0.0.0' }))
+  })
+  await new Promise((resolve) => ws.addEventListener('message', (ev) => JSON.parse(ev.data).t === 'ready' && resolve()))
+  ws.send('{"t":"ping"}')
+  await new Promise((resolve) => ws.addEventListener('message', (ev) => JSON.parse(ev.data).t === 'pong' && resolve()))
+  assert.equal(await ws.closed, 4408)
 })
 
 test('the relay counts installations from their daily ping, and keeps the counts across a restart', async () => {
