@@ -229,8 +229,8 @@ function buildServer(p: Project, tid: string) {
   const wfAgent = (agent: z.infer<typeof AGENT> | null | undefined, current: store.AgentConfig | null) =>
     agent === undefined ? current : agent && safeAgent(current ?? p.agent, agent as Partial<store.AgentConfig>)
 
-  server.registerTool('list_workflows', { description: 'List workflows (saved prompts, optionally scheduled and chained).' }, async () =>
-    ok(store.listWorkflows(p).map((wf) => ({ ...wf, url: wfUrl(wf.id) }))),
+  server.registerTool('list_workflows', { description: 'List workflows (saved prompts, optionally scheduled and chained), without their prompts; read_workflow has each prompt.' }, async () =>
+    ok(store.listWorkflows(p).map(({ prompt: _, ...wf }) => ({ ...wf, url: wfUrl(wf.id) }))),
   )
 
   server.registerTool('read_workflow', { description: 'Read a workflow, including the workflows it links to and the revision update_workflow and delete_workflow ask for.', inputSchema: { id: z.string() } }, async ({ id }) => {
@@ -286,7 +286,14 @@ function buildServer(p: Project, tid: string) {
     return ok({ threadId: t.id, url: threadUrl(t.id) })
   })
 
-  server.registerTool('list_workflow_runs', { description: 'Read workflow run lifecycle, step outcomes, evidence, follow-up, attempts, duration and reported usage. A finished turn is not a successful outcome.', inputSchema: { id: z.string() } }, async ({ id }) => ok(runs(p, store.getWorkflow(p, id))))
+  server.registerTool('list_workflow_runs', {
+    description: 'Read workflow run lifecycle, step outcomes, evidence, follow-up, attempts, duration and reported usage, newest first. A finished turn is not a successful outcome.',
+    inputSchema: {
+      id: z.string(),
+      since: z.iso.datetime({ offset: true }).optional().describe('Only runs that started at or after this ISO time'),
+      limit: z.number().int().min(1).optional().describe('At most this many runs, newest first'),
+    },
+  }, async ({ id, since, limit }) => ok(runs(p, store.getWorkflow(p, id), undefined, limit, since)))
 
   change('begin_workflow_step', { description: 'Before executing a linked workflow in this run, check its preflight. Execute the returned prompt only when run is true. Already settled steps return run false. Paused steps are blocked.', inputSchema: { id: z.string() } }, async ({ id }) => {
     const t = store.getThread(p, tid)

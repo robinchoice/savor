@@ -253,12 +253,13 @@ function warn(p: Project, tid: string, text: string, status: string) {
 const plain = (text: string) => text.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/^\s*[-+] /gm, '').replace(/[*`#>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 240)
 
 // What a workflow did, newest first: the conversations it started and the scheduled times it skipped.
-export function runs(p: Project, wf: Workflow, threads = store.listThreads(p), limit = 50): Run[] {
+export function runs(p: Project, wf: Workflow, threads = store.listThreads(p), limit = 50, since?: string): Run[] {
   const entries: { at: string; thread?: Thread; blockedBy?: string }[] = [
     ...threads.filter((t) => t.workflow?.id === wf.id).map((thread) => ({ at: thread.createdAt, thread })),
     ...wf.skipped.map((s) => ({ at: s.at, blockedBy: s.blockedBy })),
   ]
   return entries
+    .filter((e) => !since || Date.parse(e.at) >= Date.parse(since))
     .sort((a, b) => b.at.localeCompare(a.at))
     .slice(0, limit)
     .map(({ at, thread: t, blockedBy }): Run => {
