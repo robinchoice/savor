@@ -1048,11 +1048,23 @@ const saveWorkflowRoute = (params: Params, b: any, ctx: Ctx, id?: string) => {
 }
 // The list shows the latest run that started; a time skipped since then is in the workflow's runs.
 // A workflow an agent saved names the conversation it came from while that still exists.
-const listWorkflows = (p: store.Project, threads = store.listThreads(p)) =>
-  store.listWorkflows(p).map((wf) => {
-    const from = threads.find((t) => t.id === wf.threadId)
-    return { ...wf, nextRunAt: nextRun(wf), lastRun: runs(p, { ...wf, skipped: [] }, threads, 1)[0] ?? null, month: month(p, wf, threads), thread: from ? { id: from.id, title: from.summary ?? from.title } : null }
+// Threads are grouped by their workflow once, not scanned per workflow: the list reads them all on every request.
+const listWorkflows = (p: store.Project, threads = store.listThreads(p)) => {
+  const byId = new Map(threads.map((t) => [t.id, t]))
+  // Pushed one thread at a time, so a workflow with very many runs doesn't copy its whole group again per run.
+  const ran = new Map<string, store.Thread[]>()
+  for (const t of threads) {
+    const id = t.workflow?.id
+    if (!id) continue
+    const group = ran.get(id)
+    if (group) group.push(t)
+    else ran.set(id, [t])
+  }
+  return store.listWorkflows(p).map((wf) => {
+    const from = wf.threadId ? byId.get(wf.threadId) : undefined
+    return { ...wf, nextRunAt: nextRun(wf), lastRun: runs(p, { ...wf, skipped: [] }, ran.get(wf.id) ?? [], 1)[0] ?? null, month: month(p, wf, ran.get(wf.id) ?? []), thread: from ? { id: from.id, title: from.summary ?? from.title } : null }
   })
+}
 route('GET', '/projects/:pid/workflows', (params) => listWorkflows(project(params)))
 route('GET', '/projects/:pid/workflows/:id/runs', (params) => runs(project(params), store.getWorkflow(project(params), params.id)))
 route('POST', '/projects/:pid/workflows', (params, b, ctx) => saveWorkflowRoute(params, b, ctx))

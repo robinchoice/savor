@@ -1,5 +1,5 @@
 import { Fragment, type JSX } from 'preact'
-import { useState } from 'preact/hooks'
+import { useMemo, useState } from 'preact/hooks'
 import { ArrowRight, Check, CheckCheck, ChevronDown, ListChecks, Plus, Clock, Pause, Play, Smartphone, SquareArrowOutUpRight, Trash2, TriangleAlert, X } from 'lucide-preact'
 import { api, avatarStyle, formatStamp, go, initial, kindOf, noticeOf, NOTICES, RINGS, useApi, type NoticeType, type AgentConfig, type ApprovalOption, type Attachment, type Decision, type Project, type Thread, type Workflow } from './api'
 import { Composer } from './Composer'
@@ -20,12 +20,12 @@ interface Group { key: string; workflows: Of<Workflow>[]; why: string; strong: b
 const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
 const words = (s: string) => new Set(s.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? [])
 // Share of the words in either prompt that are in both. Unrelated prompts in the same style stay under 0.2.
-function overlap(a: string, b: string) {
-  const [x, y] = [words(a), words(b)]
+function overlap(x: Set<string>, y: Set<string>) {
   const both = [...x].filter((w) => y.has(w)).length
   return both / (x.size + y.size - both || 1)
 }
 
+// Each prompt's words are built once, not once per pair.
 function duplicates(workflows: Of<Workflow>[]): Group[] {
   const groupKey = (list: Of<Workflow>[]) => list.map((w) => `${w.projectId}/${w.id}`).sort().join('+')
   const describe = (list: Of<Workflow>[], first: string) => {
@@ -34,11 +34,16 @@ function duplicates(workflows: Of<Workflow>[]): Group[] {
     return [first, crons.size === 1 && list[0].cron && t('same schedule ({schedule})', { schedule: schedule(list[0]) }), t('{on} of {n} on', { on, n: list.length })].filter(Boolean).join(' · ')
   }
   const byName = new Map<string, Of<Workflow>[]>()
-  for (const w of workflows) byName.set(norm(w.name), [...(byName.get(norm(w.name)) ?? []), w])
+  for (const w of workflows) {
+    const group = byName.get(norm(w.name))
+    if (group) group.push(w)
+    else byName.set(norm(w.name), [w])
+  }
   const groups: Group[] = [...byName.values()].filter((l) => l.length > 1).map((l) => ({ key: groupKey(l), workflows: l, why: describe(l, t('Same name')), strong: true }))
+  const promptWords = new Map(workflows.map((w) => [w, words(w.prompt)]))
   workflows.forEach((a, i) =>
     workflows.slice(i + 1).forEach((b) => {
-      const share = norm(a.name) !== norm(b.name) && overlap(a.prompt, b.prompt)
+      const share = norm(a.name) !== norm(b.name) && overlap(promptWords.get(a)!, promptWords.get(b)!)
       if (share && share >= 0.2) groups.push({ key: groupKey([a, b]), workflows: [a, b], why: describe([a, b], t('Similar prompt ({n} % shared words)', { n: Math.round(share * 100) })), strong: false })
     }),
   )
@@ -67,7 +72,15 @@ export function AllProjects({ projects, section, rest, importText }: { projects:
 }
 
 const threadHref = (t: Of<Thread>) => `#/all/inbox/${t.projectId}/${t.id}`
-const lastActive = (threads: Of<Thread>[], pid: string) => threads.filter((t) => t.projectId === pid).reduce((max, t) => (t.updatedAt > max ? t.updatedAt : max), '')
+// When each project's conversations last changed, in one walk of them all.
+const lastActiveOf = (threads: Of<Thread>[]) => {
+  const last = new Map<string, string>()
+  for (const t of threads) {
+    const was = last.get(t.projectId) ?? ''
+    if (t.updatedAt > was) last.set(t.projectId, t.updatedAt)
+  }
+  return last
+}
 // Earlier conversations by how long ago they changed.
 function dayOf(iso: string) {
   const days = Math.floor((new Date().setHours(0, 0, 0, 0) - new Date(iso).setHours(0, 0, 0, 0)) / 86_400_000)
@@ -88,6 +101,7 @@ function AllOverview({ data, projects, byId, importText }: { data?: Overview; pr
   const results = open.filter((t) => t.waitsFor?.reason === 'new').sort((a, b) => b.waitsFor!.since.localeCompare(a.waitsFor!.since))
   const listed = new Set([...waiting, ...working, ...results])
   const earlier = shown.filter((t) => !listed.has(t)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+  const lastByPid = lastActiveOf(threads)
   const visible = more ? earlier : earlier.slice(0, EARLIER)
   const runs = (data?.workflows ?? []).filter((w) => w.enabled && w.nextRunAt && (!only || w.projectId === only)).sort((a, b) => a.nextRunAt!.localeCompare(b.nextRunAt!)).slice(0, 5)
   const avatar = (t: Of<Thread>) => !only && <Avatar project={byId.get(t.projectId)} />
@@ -182,7 +196,7 @@ function AllOverview({ data, projects, byId, importText }: { data?: Overview; pr
               <span class="rail-name">{p.name}</span>
               {p.counts.blocked > 0 && <span class="dot-count">◉ {p.counts.blocked}</span>}
               {p.counts.working > 0 && <span class="ring busy" />}
-              <span class="ov-meta">{lastActive(threads, p.id) && formatStamp(lastActive(threads, p.id))}</span>
+              <span class="ov-meta">{lastByPid.get(p.id) && formatStamp(lastByPid.get(p.id)!)}</span>
             </button>
           ))}
         </div>
@@ -668,8 +682,14 @@ function AllWorkflows({ workflows, byId }: { workflows?: Of<Workflow>[]; byId: M
   const [filter, setFilter] = useState<WorkflowFilter>('all')
   const [comparing, setComparing] = useState<string | null>(null)
   const all = workflows ?? []
-  const groups = duplicates(all).filter((g) => !notDuplicates.includes(g.key))
-  const flag = (w: Of<Workflow>) => groups.find((g) => g.workflows.includes(w))
+  // Grouped once per workflow list: this runs on every render of the page.
+  const groups = useMemo(() => duplicates(all).filter((g) => !notDuplicates.includes(g.key)), [all, notDuplicates])
+  const flagBy = useMemo(() => {
+    const flagBy = new Map<Of<Workflow>, Group>()
+    for (const g of groups) for (const w of g.workflows) if (!flagBy.has(w)) flagBy.set(w, g)
+    return flagBy
+  }, [groups])
+  const flag = (w: Of<Workflow>) => flagBy.get(w)
   const test: Record<WorkflowFilter, (w: Workflow) => boolean> = { all: () => true, on: (w) => w.enabled, scheduled: (w) => !!w.cron, needs: (w) => w.lastRun?.status === 'needs' }
   const tab = (id: WorkflowFilter, label: string) => (
     <button class={`filter ${filter === id ? 'active' : ''}`} onClick={() => setFilter(id)}>
@@ -678,6 +698,12 @@ function AllWorkflows({ workflows, byId }: { workflows?: Of<Workflow>[]; byId: M
   )
   const shown = all.filter(test[filter])
   const projectIds = [...new Set(shown.map((w) => w.projectId))].sort((a, b) => (byId.get(a)?.name ?? '').localeCompare(byId.get(b)?.name ?? ''))
+  const shownByPid = new Map<string, Of<Workflow>[]>()
+  for (const w of shown) {
+    const group = shownByPid.get(w.projectId)
+    if (group) group.push(w)
+    else shownByPid.set(w.projectId, [w])
+  }
   const compared = groups.find((g) => g.key === comparing)
 
   return (
@@ -722,22 +748,20 @@ function AllWorkflows({ workflows, byId }: { workflows?: Of<Workflow>[]; byId: M
             <div class="menu-label ov-group">
               <Avatar project={byId.get(pid)} /> {byId.get(pid)?.name}
             </div>
-            {shown
-              .filter((w) => w.projectId === pid)
-              .map((w) => {
-                const g = flag(w)
-                return (
-                  <a key={w.id} class="ov-row" href={`#/p/${pid}/workflows/${w.id}`}>
-                    <span class="ov-title">{t(w.name)}</span>
-                    {g && <span class={`ov-flag ${g.strong ? '' : 'soft'}`}>{g.strong ? t('duplicate') : t('similar')}</span>}
-                    <span class="ov-meta wide-only">
-                      <Clock size={12} /> {schedule(w)}
-                    </span>
-                    <span class="ov-meta wide-only">{w.lastRun ? `${resultLabel(w.lastRun)} · ${when(w.lastRun.at)}` : t('Never ran')}</span>
-                    <span class={w.enabled ? 'on-badge' : 'off-badge'}>{w.enabled ? t('On') : t('Off')}</span>
-                  </a>
-                )
-              })}
+            {shownByPid.get(pid)!.map((w) => {
+              const g = flag(w)
+              return (
+                <a key={w.id} class="ov-row" href={`#/p/${pid}/workflows/${w.id}`}>
+                  <span class="ov-title">{t(w.name)}</span>
+                  {g && <span class={`ov-flag ${g.strong ? '' : 'soft'}`}>{g.strong ? t('duplicate') : t('similar')}</span>}
+                  <span class="ov-meta wide-only">
+                    <Clock size={12} /> {schedule(w)}
+                  </span>
+                  <span class="ov-meta wide-only">{w.lastRun ? `${resultLabel(w.lastRun)} · ${when(w.lastRun.at)}` : t('Never ran')}</span>
+                  <span class={w.enabled ? 'on-badge' : 'off-badge'}>{w.enabled ? t('On') : t('Off')}</span>
+                </a>
+              )
+            })}
           </div>
         ))}
         {workflows && !shown.length && <p class="muted center">{filter !== 'all' ? t('No workflows in this filter.') : t('No workflows in any project yet.')}</p>}

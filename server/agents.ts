@@ -29,6 +29,9 @@ const CI_APPEAR_MS = 3 * 60_000
 // MCP tools use it to allow one acknowledgement and one conclusion per input and idempotent updates.
 interface RequestState {
   inputId: string
+  // The input message itself, kept with the request: tool calls ask for its origin and device on every
+  // call, and the fields they read are set when the message is posted.
+  input?: Message
   startedAt?: string
   ack?: { text: string; id: string }
   conclusion?: { key: string; id: string }
@@ -64,15 +67,15 @@ function awaitsBackground(p: Project, tid: string, procs = store.listProcs(p)) {
 }
 export const markConcluded = (tid: string, messageId: string) => turnConclusion.set(tid, messageId)
 
-// Where the input the agent is working on came from, and which device sent it. Both are read from the stored message, so they hold
-// after a restart; a request without an input counts as remote.
+// Where the input the agent is working on came from, and which device sent it. Both are read from the
+// stored message, so they hold after a restart; a request without an input counts as remote.
 export function originOf(p: Project, tid: string): Origin {
   const input = inputOf(p, tid)
   return input ? input.origin ?? 'local' : 'remote'
 }
 export const deviceOf = (p: Project, tid: string) => inputOf(p, tid)?.device
 export const chainedOf = (p: Project, tid: string) => !!inputOf(p, tid)?.chained
-const inputOf = (p: Project, tid: string) => store.readMessages(p, tid).find((m) => m.id === request(p, tid).inputId)
+const inputOf = (p: Project, tid: string) => request(p, tid).input
 
 export const conclusionKey = (m: Pick<Message, 'text' | 'questions' | 'suggestions' | 'commits'>) => JSON.stringify([m.text, m.questions, m.suggestions, m.commits])
 
@@ -90,6 +93,7 @@ export function request(p: Project, tid: string) {
   const conclusion = sent.find((m) => m.kind === 'conclusion')
   r = {
     inputId: msgs[i]?.id ?? '',
+    input: msgs[i],
     ack: ack && { text: ack.text ?? '', id: ack.id },
     conclusion: conclusion && { key: conclusionKey(conclusion), id: conclusion.id },
     updates: new Map(sent.filter((m) => m.kind === 'update' && m.key).map((m) => [m.key!, { text: m.text ?? '', id: m.id }])),
@@ -296,8 +300,8 @@ function deliver(p: Project, tid: string, msg: Message) {
   leaveRemovedWorktree(p, tid)
   // A new request starts on the subscription again.
   const thread = avoidLimits(p, store.updateThread(p, tid, { needsYou: needsYouOf(p, tid), workingSince: startedAt, apiCredit: null }))
-  store.updateMessage(p, tid, msg.id, { delivered: true })
-  requests.set(tid, { inputId: msg.id, startedAt, updates: new Map() })
+  const input = store.updateMessage(p, tid, msg.id, { delivered: true })
+  requests.set(tid, { inputId: msg.id, input, startedAt, updates: new Map() })
   const setup = git.setupOf(thread.worktree?.path)
   if (!setup) {
     return startRequest(p, thread, msg, '', !!msg.background)
@@ -487,7 +491,7 @@ function endTurn(p: Project, tid: string, result: { text?: string; error?: strin
   if (mid) store.updateMessage(p, tid, mid, { workTiming: { startedAt: request(p, tid).startedAt ?? startedAt, finishedAt: store.now() } })
   busy.delete(tid)
   if (nudge) {
-    const input = store.readMessages(p, tid).find((m) => m.id === request(p, tid).inputId)
+    const input = request(p, tid).input
     if (input) return continueRequest(p, store.getThread(p, tid), input, NUDGE)
   }
   // An agent that waits for background work still owes its conclusion: the mark stays, so a restart
@@ -679,10 +683,11 @@ function askQuestions(p: Project, tid: string, qs: Question[]) {
 // agent took the answers directly. A question sent without an answer counts as not answered.
 export function answerDecisions(p: Project, tid: string, answers: { id: string; selected?: number; answer?: string }[], comment: Input) {
   const all = store.listDecisions(p, tid)
+  const byId = new Map(all.map((d) => [d.id, d]))
   const lines: string[] = []
   const groups = new Set<string>()
   for (const a of answers) {
-    const d = all.find((d) => d.id === a.id)
+    const d = byId.get(a.id)
     if (!d || d.resolved) continue
     d.resolved = true
     d.selected = a.selected ?? null
@@ -760,7 +765,7 @@ function resumeAfterLimit(p: Project, tid: string) {
   setResume(p, tid, null)
   const thread = store.getThread(p, tid)
   const r = request(p, tid)
-  const input = store.readMessages(p, tid).find((m) => m.id === r.inputId)
+  const input = r.input
   if (input && !r.conclusion && !busy.has(tid)) continueRequest(p, thread, input, LIMITED + sameRequest(r))
   else pump(p, tid)
 }
@@ -945,7 +950,7 @@ function ciDone(p: Project, tid: string, watch: NonNullable<Thread['ciWatch']>, 
   setCi(p, tid, null)
   const thread = store.getThread(p, tid)
   const r = request(p, tid)
-  const input = store.readMessages(p, tid).find((m) => m.id === r.inputId)
+  const input = r.input
   if (input && r.inputId === watch.inputId && !r.conclusion && !busy.has(tid))
     return continueRequest(p, thread, input, `The CI runs you asked Savor to watch have finished.\n${result}\n\nThis is still the same request: do not acknowledge it again.\n\n`)
   if (bad) {
@@ -1064,7 +1069,7 @@ function resumeThread(p: Project, thread: Thread) {
   // Whoever asked for these approvals is gone; the agent asks again when it gets there.
   cancelPending(p, tid)
   const r = request(p, tid)
-  const input = store.readMessages(p, tid).find((m) => m.id === r.inputId)
+  const input = r.input
   const waitsForYou = store.getThread(p, tid).needsYou
   if (input && !r.conclusion && !waitsForYou) {
     const restarts = thread.restarts?.inputId === input.id ? thread.restarts.count : 0

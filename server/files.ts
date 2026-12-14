@@ -96,9 +96,10 @@ export function search(p: Project, q: string) {
   const needle = q.toLowerCase()
   const hits: string[] = []
   const queue = ['']
+  let at = 0 // a pointer instead of shift(), which would move the whole queue per entry
   let seen = 0
-  while (queue.length && hits.length < 30 && seen < 5000) {
-    const rel = queue.shift()!
+  while (at < queue.length && hits.length < 30 && seen < 5000) {
+    const rel = queue[at++]
     for (const e of list(p, rel)) {
       seen++
       if (e.name.toLowerCase().includes(needle)) hits.push(e.dir ? e.path + '/' : e.path)

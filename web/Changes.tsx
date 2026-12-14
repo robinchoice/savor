@@ -1,5 +1,5 @@
 import { Fragment } from 'preact'
-import { useState } from 'preact/hooks'
+import { useMemo, useState } from 'preact/hooks'
 import { GitBranch, MessageSquare, PanelLeftClose, PanelLeftOpen, RotateCw } from 'lucide-preact'
 import { useApi, type Commit, type CommitFile, type Project, type Thread } from './api'
 import { plural, t } from './i18n'
@@ -13,7 +13,7 @@ export type Source = string
 
 interface Row { kind: 'hunk' | 'add' | 'del' | 'ctx'; old?: number; new?: number; text: string }
 
-function rows(patch: string): Row[] {
+export function rows(patch: string): Row[] {
   const out: Row[] = []
   let old = 0
   let now = 0
@@ -31,7 +31,19 @@ function rows(patch: string): Row[] {
 }
 
 const anchor = (r: Row): Anchor => (r.kind === 'del' ? { side: 'old', line: r.old! } : { side: 'new', line: r.new! })
-const same = (a: Anchor, b: Anchor) => a.side === b.side && a.line === b.line
+const anchorKey = (a: Anchor) => `${a.side}:${a.line}`
+
+// Each anchor's row, resolved once per patch: the first row that carries it, like a search through the
+// list would find it. `at` below answers from this map in constant time.
+export function anchorIndex(list: Row[]): Map<string, number> {
+  const at = new Map<string, number>()
+  list.forEach((r, i) => {
+    if (r.kind === 'hunk') return
+    const key = anchorKey(anchor(r))
+    if (!at.has(key)) at.set(key, i)
+  })
+  return at
+}
 const span = (n: number[]) => (n.length > 1 ? `${n[0]}-${n[n.length - 1]}` : `${n[0]}`)
 
 // Lines as the agent reads them: new line numbers where there are any, old ones for removed code only.
@@ -140,11 +152,27 @@ export function Changes({ project, thread, commits, source, setSource, comments,
 interface Selection { from: number; to: number; editing?: string }
 
 function DiffFile({ id, file, source, comments, saveComments }: { id: string; file: CommitFile; source: Source; comments: ReviewComment[]; saveComments: (c: ReviewComment[]) => void }) {
-  const list = rows(file.patch)
-  const mine = comments.filter((c) => c.source === source && c.path === file.path)
+  // Parsing and resolving anchors once per patch: this runs on every render, also on every keystroke of
+  // the comment box below.
+  const list = useMemo(() => rows(file.patch), [file.patch])
+  const mine = useMemo(() => comments.filter((c) => c.source === source && c.path === file.path), [comments, source, file.path])
+  const indexed = useMemo(() => anchorIndex(list), [list])
   const [sel, setSel] = useState<Selection | null>(null)
   const [draft, setDraft] = useState('')
-  const at = (a: Anchor) => list.findIndex((r) => r.kind !== 'hunk' && same(anchor(r), a))
+  const at = (a: Anchor) => indexed.get(anchorKey(a)) ?? -1
+  // The comments a row shows, grouped once instead of looked up per row per render; a row with very
+  // many comments doesn't copy its group again per comment.
+  const byRow = useMemo(() => {
+    const byRow = new Map<number, ReviewComment[]>()
+    for (const c of mine) {
+      const i = at(c.to)
+      if (i < 0) continue
+      const group = byRow.get(i)
+      if (group) group.push(c)
+      else byRow.set(i, [c])
+    }
+    return byRow
+  }, [mine, indexed])
   // Comments whose lines are gone, e.g. after the agent changed the file again, show above the diff.
   const lost = mine.filter((c) => at(c.to) < 0)
   const commented = new Set(mine.flatMap((c) => {
@@ -244,7 +272,7 @@ function DiffFile({ id, file, source, comments, saveComments }: { id: string; fi
       <div class="diff-rows">
         {list.map((r, i) => {
           if (r.kind === 'hunk') return <div key={i} class="diff-row hunk">{r.text}</div>
-          const here = mine.filter((c) => at(c.to) === i)
+          const here = byRow.get(i) ?? []
           const editingHere = sel && (sel.editing ? here.some((c) => c.id === sel.editing) : i === hi)
           return (
             <Fragment key={i}>

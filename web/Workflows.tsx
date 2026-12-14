@@ -159,7 +159,11 @@ export function Workflows({ project, rest }: { project: Project; rest: string[] 
 // What the workflow did: its runs, newest first. Each opens its conversation; a skipped time opens the one that was in its way.
 function Overview({ base, project, workflow: w, onRun }: { base: string; project: Project; workflow: Workflow; onRun: () => void }) {
   const [runs] = useApi<Run[]>(`${base}/${w.id}/runs`, runsChanged(project))
-  const blocker = (r: Run) => runs?.find((x) => x.threadId === r.threadId && x.status !== 'skipped')
+  // The run that was still open when a time was skipped, by conversation: the same lookup for every
+  // skipped time of that conversation, once per list instead of per row.
+  const blockers = new Map<string, Run>()
+  for (const x of runs ?? []) if (x.status !== 'skipped' && !blockers.has(x.threadId)) blockers.set(x.threadId, x)
+  const blocker = (r: Run) => blockers.get(r.threadId)
   const remove = async () => {
     if (!confirm(t('Delete “{name}”?', { name: w.name }))) return
     await api('DELETE', `${base}/${w.id}`)

@@ -952,6 +952,7 @@ export function ThreadView({ project, threadId, back, next, siblings, plain }: {
     return data.messages.filter((m) => (m.text ?? '').toLowerCase().includes(q) || m.approval?.title.toLowerCase().includes(q)).map((m) => m.id)
   }, [find.open, find.q, data?.messages])
   const currentMatch = matches.length ? matches[((find.at % matches.length) + matches.length) % matches.length] : null
+  const matchSet = new Set(matches)
   useEffect(() => {
     if (currentMatch) document.getElementById(`msg-${currentMatch}`)?.scrollIntoView({ block: 'center' })
   }, [currentMatch])
@@ -967,9 +968,11 @@ export function ThreadView({ project, threadId, back, next, siblings, plain }: {
   const rows = useMemo(() => {
     if (!data) return []
     let agent = data.messages.find((m) => m.modelInfo)?.modelInfo ?? data.thread.agent
+    // A message's decisions in list order, looked up by id instead of scanning all of them per message.
+    const index = new Map(data.decisions.map((d, i) => [d.id, i]))
     return data.messages.map((m) => {
       agent = m.modelInfo ?? agent
-      const asked = m.decisionIds?.length ? data.decisions.filter((d) => m.decisionIds!.includes(d.id)) : NONE
+      const asked = m.decisionIds?.length ? m.decisionIds!.map((id) => index.get(id)).filter((i): i is number => i !== undefined).sort((a, b) => a - b).map((i) => data.decisions[i]) : NONE
       return { m: { ...m, modelInfo: agent }, decisions: asked }
     })
   }, [data])
@@ -1283,7 +1286,7 @@ export function ThreadView({ project, threadId, back, next, siblings, plain }: {
                         send={submitAnswers}
                         base={base}
                         highlight={find.open ? find.q.trim() : ''}
-                        match={matches.includes(m.id) ? (m.id === currentMatch ? 'current' : 'match') : ''}
+                        match={matchSet.has(m.id) ? (m.id === currentMatch ? 'current' : 'match') : ''}
                         onCommit={showCommit}
                         preview={!browserMode && m.id === lastConclusion?.id && thread.preview}
                         onPreview={showBrowser}
@@ -1502,9 +1505,16 @@ function Avatar({ m, provider }: { m: Message; provider: string }) {
 }
 
 // Plain text with the find query highlighted.
+// Every message of a search compiles the same query; the regex is kept for the query it was built for.
+let builtFor: string | null = null
+let built: RegExp | null = null
 function Highlighted({ text, q }: { text: string; q: string }) {
   if (!q) return <>{text}</>
-  const parts = text.split(new RegExp(`(${q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'gi'))
+  if (q !== builtFor) {
+    builtFor = q
+    built = new RegExp(`(${q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'gi')
+  }
+  const parts = text.split(built!)
   return <>{parts.map((part, i) => (i % 2 ? <mark key={i}>{part}</mark> : part))}</>
 }
 

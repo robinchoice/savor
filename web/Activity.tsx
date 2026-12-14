@@ -20,13 +20,34 @@ const exact = (n: number) => (n < 1000 ? `${n} ms` : n < 60_000 ? `${(n / 1000).
 
 // Each step belongs to the input before the moment it was logged, so a turn shows what the agent did for one request.
 // Thinking and text arrive complete and span the time since the step before, which may lie in an earlier turn: they start with their turn.
-function turns(events: ActivityEvent[], messages: Message[], now: number): Turn[] {
+// Inputs arrive in order of their timestamps, so each step's input is a binary search instead of a scan of all of them.
+export function turns(events: ActivityEvent[], messages: Message[], now: number): Turn[] {
   const inputs = messages.filter((m) => m.kind === 'user' && m.delivered !== false)
+  let ordered = true
+  for (let i = 1; i < inputs.length; i++)
+    if (inputs[i - 1].ts > inputs[i].ts) {
+      ordered = false
+      break
+    }
+  const inputAt = (logged: string) => {
+    if (!ordered) return inputs.filter((m) => m.ts <= logged).at(-1)
+    let lo = 0
+    let hi = inputs.length - 1
+    let found: Message | undefined
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1
+      if (inputs[mid].ts <= logged) {
+        found = inputs[mid]
+        lo = mid + 1
+      } else hi = mid - 1
+    }
+    return found
+  }
   const out: Turn[] = []
   for (const e of events) {
     const end = e.finishedAt ? Date.parse(e.finishedAt) : now
     const logged = e.type === 'thinking' || e.type === 'note' ? (e.finishedAt ?? e.time) : e.time
-    const input = inputs.filter((m) => m.ts <= logged).at(-1)
+    const input = inputAt(logged)
     let turn = out.at(-1)
     if (!turn || turn.input !== input) out.push((turn = { input, steps: [], start: Infinity, end: 0 }))
     const start = Math.min(end, Math.max(Date.parse(e.time), input ? Date.parse(input.ts) : 0))
