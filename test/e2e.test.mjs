@@ -3,6 +3,7 @@
 // a fake speech engine (test/fake-transcribe.mjs) behind Chromium's fake microphone and a fake GitHub CLI
 // (test/fake-gh.mjs).
 import { test, before, after } from 'node:test'
+import { login } from './astra-login.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { crc32 } from 'node:zlib'
@@ -121,7 +122,7 @@ async function send(text) {
 
 async function startDaemon() {
   const entry = fs.existsSync(path.join(ROOT, 'dist/server/index.mjs')) ? 'dist/server/index.mjs' : 'bin/savor.js'
-  server = spawn(process.execPath, [path.join(ROOT, entry)], {
+  server = spawn(process.execPath, ['--import', './test/fake-astra.mjs', path.join(ROOT, entry)], {
     env: {
       ...process.env,
       SAVOR_HOME: HOME,
@@ -1625,6 +1626,9 @@ test('auth: tokens, pairing and remote limits', async () => {
   assert.equal(paired.status, 200)
   const device = paired.headers.get('set-cookie').split(';')[0]
   assert.equal((await api('GET', '/me', undefined, device)).body.origin, 'remote')
+  assert.deepEqual((await api('GET', '/astra', undefined, device)).body, { connected: false, limited: false })
+  assert.equal((await api('POST', '/astra/resume', {}, device)).status, 403)
+  for (const method of ['POST', 'DELETE']) assert.equal((await api(method, '/astra', {}, device)).status, 403)
   assert.equal((await api('POST', '/devices/pairing', undefined, device)).status, 403)
   assert.equal((await api('GET', '/devices/requests', undefined, device)).status, 403)
   // Allowing a device voids every other open code.
@@ -4678,4 +4682,47 @@ test('apply the default model to open conversations without interrupting questio
   assert.equal((await api('PUT', '/agent/model', { ...choice, model: '--unsafe' }, device)).status, 400)
   assert.equal((await api('PUT', '/agent/model', { ...choice, provider: 'unknown' }, device)).status, 400)
   assert.equal((await api('PUT', '/agent/model', choice, device)).body.permissionMode, 'default')
+})
+
+test('Astra streams without tools, stops and hands off once on failure or when access is needed', async () => {
+  const project = (await api('POST', '/projects', { path: path.join(TMP, 'astra') })).body
+  const quick = { fast: true, astra: true }
+  const thread = (await api('POST', '/projects/' + project.id + '/threads', { ...quick, text: 'no login', agent: { provider: 'claude' } })).body
+  const url = '/projects/' + project.id + '/threads/' + thread.id
+  const data = async () => (await api('GET', url)).body
+  const ask = (text, extra = {}) => api('POST', url + '/messages', { ...quick, text, ...extra })
+  const replied = async text => (await data()).messages.some(m => m.kind === 'conclusion' && m.text === 'Echo: ' + text)
+  await until(() => replied('no login'))
+  await login(async () => (await api('POST', '/astra')).body)
+  await page.goto(base + '/#/p/' + project.id + '/t/' + thread.id)
+  await page.click('.quick-btn[aria-pressed=false]')
+  await page.click('.quick-models button:has-text("Astra")')
+  await page.waitForSelector('.quick-models:has-text("Usage limits apply")')
+  await ask('hello')
+  await page.waitForSelector('.msg.fast-lane >> text=Pilot hello')
+  await ask('stop me')
+  await page.waitForSelector('.msg.fast-lane.drafting >> text=waiting')
+  await ask('drop this')
+  await page.click('.working-row.fast button')
+  await until(async () => !(await data()).answering)
+  for (const text of ['read the project', 'broken', 'fail', 'rate limit', 'paused']) {
+    await ask(text)
+    await until(() => replied(text))
+  }
+  assert.equal((await api('GET', '/astra')).body.limited, true)
+  await ask('/example')
+  await until(async () => (await data()).messages.some(m => m.text === '/example' && m.handedOff))
+  await ask('attached', { attachments: [{ name: 'file.txt', dataUrl: 'data:text/plain;base64,YQ==' }] })
+  await until(async () => (await data()).messages.some(m => m.text?.startsWith('Echo: attached') && m.text.includes('file.txt')))
+  const { messages, drafts } = await data()
+  assert.equal(messages.filter(m => m.handedOff).length, 8)
+  assert.equal(messages.filter(m => m.kind === 'conclusion').length, 9)
+  assert.deepEqual(drafts, [])
+  assert.doesNotMatch(JSON.stringify(messages), /private failure|unfinished|HANDOFF/)
+  const { stats } = (await api('GET', '/astra')).body
+  assert.deepEqual([stats.count, stats.direct, stats.handed, stats.errors, stats.limits, stats.stopped], [6, 1, 4, 3, 1, 1])
+  assert.deepEqual([stats.input, stats.cached, stats.output], [20, 6, 4])
+  assert.ok(stats.first >= 0 && stats.duration >= 0)
+  assert.doesNotMatch(fs.readFileSync(path.join(HOME, 'astra-pilot.json'), 'utf8'), /hello|project|login|waiting|limit me/)
+  await api('DELETE', '/astra')
 })

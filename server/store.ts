@@ -67,6 +67,7 @@ export interface Message {
   compacted?: { from: number; to: number }
   // A question to the fast lane and its answer, which the agent doesn't see as a request of its own (fastlane.ts).
   lane?: Lane
+  fastQuestion?: string
   // A question the fast lane passed on to the agent.
   handedOff?: boolean
 }
@@ -285,7 +286,7 @@ export const safeEqual = (given: unknown, expected: string) => typeof given === 
 
 // A file that exists but can't be read as JSON (e.g. zeros after a power loss) is logged and kept as
 // <file>.damaged, so writing the fallback back doesn't lose what was in it.
-function readJson<T>(file: string, fallback: T): T {
+export function readJson<T>(file: string, fallback: T): T {
   let text: string
   try {
     text = fs.readFileSync(file, 'utf8')
@@ -316,7 +317,7 @@ function writeAtomic(file: string, text: string) {
   fs.renameSync(tmp, file)
 }
 
-function writeJson(file: string, data: unknown) {
+export function writeJson(file: string, data: unknown) {
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
   writeAtomic(file, JSON.stringify(data, null, 2))
 }

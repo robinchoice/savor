@@ -41,6 +41,8 @@
     "@xterm/addon-unicode11": "^0.9.0",
     "@xterm/headless": "^6.0.0",
     "croner": "^10.0.1",
+    "eventsource-parser": "^3.1.1",
+    "jose": "^6.2.12",
     "node-pty": "1.2.0-beta.15",
     "playwright-core": "^1.63.0",
     "transcribe-cpp": "0.6.0",

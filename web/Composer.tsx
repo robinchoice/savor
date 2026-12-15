@@ -17,7 +17,7 @@ interface Props {
   agent: AgentConfig
   setAgent: (a: AgentConfig) => Promise<unknown> | void
   // `fast`: the fast lane answers, without waiting for the agent (quick).
-  onSend: (text: string, attachments: Attachment[], opts?: { fast: true }) => Promise<void> | void
+  onSend: (text: string, attachments: Attachment[], opts?: { fast: true; astra?: boolean }) => Promise<void> | void
   // Offers the fast lane: a quick answer from a fast model without tools, which passes on what needs the agent.
   quick?: boolean
   // While the agent works: send into its running turn instead of queueing.
@@ -194,6 +194,7 @@ export function Composer(props: Props) {
   const [quickOn, setQuickState] = useState(() => localStorage.getItem('savor-quick') === '1')
   const setQuick = (on: boolean) => (on ? localStorage.setItem('savor-quick', '1') : localStorage.removeItem('savor-quick'), setQuickState(on))
   const quick = !!props.quick && quickOn && !fanout && !answers
+  const [astra, selectAstra] = useState(() => localStorage.getItem('savor-quick-astra') === '1')
   const queues = props.busy && !quick
   // A side question (/btw) is answered next to the conversation, also while the agent works, and stays out of it.
   const [aside, setAside] = useState<{ question: string; answer?: string; error?: string } | null>(null)
@@ -219,7 +220,7 @@ export function Composer(props: Props) {
     props.clearPicked?.(-1)
     try {
       const attachments = files.map(({ name, dataUrl }) => ({ name, dataUrl }))
-      await (answers ? answers.send(full, attachments) : steer && props.onSteer ? props.onSteer(full, attachments) : props.onSend(full, attachments, quick ? { fast: true } : undefined))
+      await (answers ? answers.send(full, attachments) : steer && props.onSteer ? props.onSteer(full, attachments) : props.onSend(full, attachments, quick && (!astra || full === text.trimStart()) ? { fast: true, astra } : undefined))
       // Kept until the message is accepted, so a refused one doesn't lose them.
       if (review.length) props.setReview?.([])
       setError('')
@@ -400,6 +401,10 @@ export function Composer(props: Props) {
           <span>· {t('{picked}/{total} picked', { picked: props.answering.picked, total: props.answering.total })}</span>
         </div>
       )}
+      {quick && <QuickModels astra={astra} choose={on => {
+        localStorage.setItem('savor-quick-astra', on ? '1' : '0')
+        selectAstra(on)
+      }} />}
       <div class="composer-top">
         <textarea
           ref={ref}
@@ -1084,6 +1089,65 @@ function BranchPicker({ project, threadId, worktree, setWorktree, open, toggle }
           {error && <div class="error-text">{error}</div>}
         </div>
       )}
+    </div>
+  )
+}
+
+function QuickModels({ astra, choose }: { astra: boolean; choose: (value: boolean) => void }) {
+  const [data, reload] = useApi<{
+    connected: boolean; host?: boolean; pending?: boolean; limited: boolean
+    stats?: { count: number; direct: number; handed: number; errors: number; limits: number; stopped: number; first: number | null; duration: number | null; input: number; output: number; cached: number }
+  }>(astra ? '/astra' : null, e => e.type === 'status' && e.threadId !== undefined)
+  const [link, setLink] = useState('')
+  const [error, setError] = useState('')
+  useEffect(() => {
+    if (!data?.pending) {
+      setLink('')
+      return
+    }
+    const timer = setInterval(reload, 2000)
+    return () => clearInterval(timer)
+  }, [data?.pending, reload])
+  const connect = async () => {
+    setError('')
+    try {
+      if (data?.connected) {
+        const { revoked } = await api('DELETE', '/astra')
+        if (!revoked) setError(t('Signed out here. Check access in ChatGPT settings.'))
+      } else {
+        const { url } = await api('POST', '/astra')
+        if (!url.startsWith('https://auth.openai.com/api/accounts/authorize?')) throw new Error()
+        setLink(url)
+        window.open(url, '_blank', 'noopener,noreferrer')
+      }
+    } catch {
+      setError(t('Could not change ChatGPT access.'))
+    }
+    await reload()
+  }
+  const stats = data?.stats
+  return (
+    <div class="quick-models">
+      <div>
+        <button aria-pressed={!astra} onClick={() => choose(false)}>Sonnet</button>
+        <button aria-pressed={astra} onClick={() => choose(true)}>Astra 6.3 · ChatGPT</button>
+        {astra && data?.host && (data.pending
+          ? link && <a href={link} target="_blank" rel="noreferrer">{t('Open sign-in')}</a>
+          : <button onClick={connect}>{data.connected ? t('Sign out') : t('Continue with ChatGPT')}</button>)}
+      </div>
+      {astra && data && <>
+        {data.limited ? t('ChatGPT limit reached. Questions go to the agent until resumed on the host.') : data.connected ? t('Uses the host’s ChatGPT plan without tools. Usage limits apply.') : t('Sign in on the host. Until then, questions go to the agent.')}
+        {data.host && data.limited && <button onClick={() => api('POST', '/astra/resume').then(reload)}>{t('Resume Astra')}</button>}
+        {data.host && data.connected && <> <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noreferrer">{t('Manage usage')}</a></>}
+        {error && <div class="error-text">{error}</div>}
+        {stats && <details>
+          <summary>{t('Local pilot · {count}/50 · Direct answers {direct}', { count: stats.count, direct: stats.direct })}</summary>
+          {t('Direct answers are not checked for accuracy.')}<br />
+          {t('Handed off {n} · Errors {e} (limits {l}) · Stopped {s}', { n: stats.handed, e: stats.errors, l: stats.limits, s: stats.stopped })}<br />
+          {t('Median in ms · First text {first} · Total {duration}', { first: stats.first ?? '–', duration: stats.duration ?? '–' })}<br />
+          {t('Reported tokens · Input {n} (cached {c}) · Output {o}', { n: stats.input, c: stats.cached, o: stats.output })}
+        </details>}
+      </>}
     </div>
   )
 }

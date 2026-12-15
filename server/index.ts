@@ -9,6 +9,8 @@ import * as store from './store.js'
 import { emit, subscribe } from './events.js'
 import { BIN, HOST, PORT, PUBLIC_URL, VERSION } from './config.js'
 import * as agents from './agents.js'
+import * as astra from './astra.js'
+import * as chatgpt from './chatgpt.js'
 import * as fastlane from './fastlane.js'
 import * as browser from './browser.js'
 import * as processes from './processes.js'
@@ -105,6 +107,11 @@ function inputFrom(b: any, ctx: Ctx, p: store.Project, tid: string): agents.Inpu
   }
 }
 
+function sendInput(p: store.Project, tid: string, b: any, ctx: Ctx) {
+  const input = inputFrom(b, ctx, p, tid)
+  return b.fast === true ? fastlane.send(p, tid, input, b.astra === true) : agents.send(p, tid, input)
+}
+
 // ---- session ----
 
 const SYSTEM = `${({ linux: 'Linux', darwin: 'macOS', win32: 'Windows' } as Record<string, string>)[process.platform] ?? process.platform} ${process.arch}`
@@ -194,6 +201,24 @@ const toolOf = (params: Params) => {
   if (!signin.TOOLS.includes(params.tool as signin.Tool)) throw new BadRequest('Savor cannot sign that in.')
   return params.tool as signin.Tool
 }
+const onHost = (ctx: Ctx) => ctx.auth.origin === 'local' && !ctx.auth.device && !process.env.SAVOR_SETUP
+route('GET', '/astra', (_, __, ctx) => onHost(ctx)
+  ? { ...chatgpt.status(), host: true, stats: astra.summary() }
+  : { connected: chatgpt.status().connected, limited: chatgpt.status().limited })
+route('POST', '/astra/resume', (_, __, ctx) => {
+  if (!onHost(ctx)) throw new Forbidden('Only available on this computer.')
+  chatgpt.resume()
+  return {}
+})
+route('POST', '/astra', (_, __, ctx) => {
+  if (!onHost(ctx)) throw new Forbidden('Only available on this computer.')
+  return chatgpt.signIn()
+})
+route('DELETE', '/astra', (_, __, ctx) => {
+  if (!onHost(ctx)) throw new Forbidden('Only available on this computer.')
+  return chatgpt.signOut()
+})
+
 route('GET', '/signin/:tool', (params, _, ctx) => (localOnly(ctx), signin.status(toolOf(params))))
 route('POST', '/signin/:tool', (params, _, ctx) => (localOnly(ctx), signin.start(toolOf(params))))
 route('POST', '/signin/:tool/code', (params, b, ctx) => {
@@ -523,7 +548,7 @@ route('POST', '/projects/:pid/threads', (params, b, ctx) => {
   const t = store.createThread(p, { title: b.text || 'New conversation', agent, worktree, inbox: b.inbox === true })
   if (b.agent && ctx.auth.origin === 'local') store.updateProject(p.id, { agent })
   emit({ type: 'thread', projectId: p.id, threadId: t.id })
-  ;(b.fast === true ? fastlane.send : agents.send)(p, t.id, inputFrom(b, ctx, p, t.id))
+  sendInput(p, t.id, b, ctx)
   return t
 })
 // The same prompt to several agents, each in a new worktree of its own, to compare what they make of it.
@@ -665,7 +690,7 @@ route('POST', '/projects/:pid/threads/:tid/messages', (params, b, ctx) => {
   const p = project(params)
   const tid = store.getThread(p, params.tid).id
   // A question for the fast lane doesn't wait for the agent.
-  return (b.fast === true ? fastlane.send : agents.send)(p, tid, inputFrom(b, ctx, p, tid))
+  return sendInput(p, tid, b, ctx)
 })
 route('GET', '/projects/:pid/threads/:tid/review', (params) => {
   const p = project(params)
@@ -685,6 +710,10 @@ route('POST', '/projects/:pid/threads/:tid/send-now', (params) => {
 route('POST', '/projects/:pid/threads/:tid/messages/:mid/steer', async (params) => ({ steered: await agents.steer(project(params), params.tid, params.mid) }))
 route('DELETE', '/projects/:pid/threads/:tid/messages/:mid', (params) => {
   agents.removeQueued(project(params), params.tid, params.mid)
+  return {}
+})
+route('POST', '/projects/:pid/threads/:tid/stop-fast', params => {
+  fastlane.stop(store.getThread(project(params), params.tid).id)
   return {}
 })
 route('POST', '/projects/:pid/threads/:tid/stop', (params) => {

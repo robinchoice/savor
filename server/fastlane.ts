@@ -1,6 +1,8 @@
 // The fast lane: a quick answer to a question that needs no project, from a fast model without any tools, streamed as
 // it is written and beside whatever the conversation's agent does. A question that needs files, tools or actions goes
 // on to the agent, with what the lane answered so far (agents.handOff): a reactive lane in front of a deliberative agent.
+import * as astra from './astra.js'
+import { MODEL as ASTRA } from './chatgpt.js'
 import { spawn } from 'node:child_process'
 import readline from 'node:readline'
 import * as store from './store.js'
@@ -30,16 +32,16 @@ export function stop(tid: string) {
   running.get(tid)?.kill()
 }
 
-export function send(p: Project, tid: string, input: agents.Input) {
+export function send(p: Project, tid: string, input: agents.Input, pilot = false) {
   store.updateThread(p, tid, { completed: false, inputAt: store.now() })
   const msg = agents.post(p, tid, { kind: 'user', text: input.text, images: input.images, files: input.files, origin: input.origin, device: input.device, lane: 'fast' })
   // Pictures, files and commands are for the agent.
-  if (input.images?.length || input.files?.length || input.text.trimStart().startsWith('/')) {
+  if (!input.text.trim() || input.images?.length || input.files?.length || input.text.trimStart().startsWith('/')) {
     agents.handOff(p, tid, msg.id)
     return msg
   }
   const generation = generations.get(tid) ?? 0
-  const next = (queues.get(tid) ?? Promise.resolve()).then(() => ((generations.get(tid) ?? 0) === generation ? answer(p, tid, msg) : undefined))
+  const next = (queues.get(tid) ?? Promise.resolve()).then(() => ((generations.get(tid) ?? 0) === generation ? (pilot ? answerAstra : answer)(p, tid, msg) : undefined))
   queues.set(tid, next)
   next.finally(() => queues.get(tid) === next && queues.delete(tid))
   return msg
@@ -117,4 +119,50 @@ function answer(p: Project, tid: string, msg: Message) {
     child.on('exit', (code) => finish({ error: `claude exited with ${code}: ${stderr.trim()}` }))
     child.stdin!.end(JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: prompt }] } }) + '\n')
   })
+}
+
+async function answerAstra(p: Project, tid: string, msg: Message) {
+  const controller = new AbortController()
+  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(TIMEOUT_MS)])
+  const stats = astra.sample()
+  running.set(tid, { kill: () => controller.abort() })
+  emit({ type: 'status', projectId: p.id, threadId: tid })
+  try {
+    const modelInfo: AgentConfig = { provider: 'codex', model: ASTRA, reasoning: EFFORT, fast: false, ultracode: false, permissionMode: '' }
+    const messages = store.readMessages(p, tid)
+    const input = messages.filter(m => m.fastQuestion && m.text).slice(-2).flatMap(answer => {
+      const question = messages.find(m => m.id === answer.fastQuestion)
+      return question?.text ? [
+        { role: 'user', content: question.text.slice(0, 800) },
+        { role: 'assistant', content: answer.text!.slice(0, 800) },
+      ] : []
+    })
+    input.push({ role: 'user', content: msg.text! })
+    let text = ''
+    const result = await astra.stream(PROMPT, input, signal, delta => {
+      text += delta
+      const shown = text.trimStart()
+      if (HANDOFF.startsWith(shown) || shown.startsWith(HANDOFF)) return
+      stats.first()
+      agents.setDraft(p, tid, { kind: 'conclusion', text: shown, lane: 'fast', modelInfo })
+    }, stats).catch(() => 'error' as const)
+    const answer = text.trim()
+    if (controller.signal.aborted) {
+      agents.setDraft(p, tid, null, 'fast')
+      stats.finish('stopped')
+    } else if (result === 'complete' && answer && !answer.startsWith(HANDOFF)) {
+      agents.post(p, tid, { kind: 'conclusion', lane: 'fast', text: answer, fastQuestion: msg.id, modelInfo })
+      stats.finish('direct')
+    } else {
+      agents.setDraft(p, tid, null, 'fast')
+      stats.finish(result === 'complete' && answer ? 'handoff' : result === 'limit' ? 'limit' : 'error')
+      agents.handOff(p, tid, msg.id)
+    }
+  } catch (e) {
+    if (!(e instanceof store.NotFound)) throw e
+  } finally {
+    controller.abort()
+    running.delete(tid)
+    emit({ type: 'status', projectId: p.id, threadId: tid })
+  }
 }

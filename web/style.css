@@ -764,7 +764,7 @@ main { flex: 1; min-height: 0; min-width: 0; overflow: hidden; }
   .composer.answering .agent-effort { display: none; }
   .branch-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .branch-btn.worktree small { display: none; }
-  .quick-btn span { display: none; }
+  .quick-btn { padding: 6px 4px; gap: 3px; }
   /* Long spoken or pasted text scrolls inside the field, so the bar with Send stays in view above the keyboard. */
   .composer textarea { max-height: 30dvh; overflow-y: auto; }
   .complete-actions { margin-left: 12px; }
@@ -1639,3 +1639,9 @@ button.study-source:hover { background: var(--card); }
 .study-doc { background: var(--bg); }
 .study-doc .doc-head { flex-wrap: wrap; }
 .study-doc .doc-head h1.mono { font-size: 13px; color: var(--muted); }
+
+.quick-models { margin: 0 10px; padding: 8px 2px; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--muted); line-height: 1.5; max-height: 28dvh; overflow-y: auto; }
+.quick-models > div { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.quick-models button { padding: 7px; border-radius: 8px; color: var(--text); }
+.quick-models button[aria-pressed=true] { background: var(--raised); color: var(--accent); }
+.quick-models summary { cursor: pointer; padding: 3px 0; color: var(--text); }

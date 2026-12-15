@@ -1,6 +1,7 @@
 // End-to-end test of remote access through the relay: real relay, real daemon, UI served by the
 // relay in headless Chromium, fake agent. Also checks that the relay only ever sees ciphertext.
 import { test, before, after } from 'node:test'
+import { login } from './astra-login.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import crypto from 'node:crypto'
@@ -39,8 +40,8 @@ const freePort = () =>
     })
   })
 
-function start(entry, env, ready) {
-  const child = spawn(process.execPath, [path.join(ROOT, entry)], { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'inherit'] })
+function start(entry, env, ready, imports = []) {
+  const child = spawn(process.execPath, [...imports, path.join(ROOT, entry)], { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'inherit'] })
   children.push(child)
   return new Promise((resolve) => child.stdout.on('data', (d) => d.toString().includes(ready) && resolve()))
 }
@@ -94,6 +95,7 @@ before(async () => {
       SAVOR_USAGE_URL: relayBase + '/usage',
     },
     'Savor running',
+    ['--import', './test/fake-astra.mjs'],
   )
   token = JSON.parse(fs.readFileSync(path.join(TMP, 'home/state.json'), 'utf8')).token
   fs.mkdirSync(path.join(TMP, 'project'))
@@ -238,9 +240,24 @@ test('pair through the relay and work on the project remotely', async () => {
   assert.deepEqual(key, { webcrypto: true, extractable: false, raw: false }, 'the device key cannot be read out')
   assert.deepEqual(Object.keys(JSON.parse(await page.evaluate(() => localStorage.getItem('savor-remote')))).sort(), ['daemonPk', 'host', 'name'], 'only public pairing metadata in localStorage')
 
+  await login(() => local('POST', '/astra'))
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.click('.quick-btn')
+  await page.click('.quick-models button:has-text("Astra")')
+  await page.waitForSelector('.quick-models:has-text("Usage limits apply")')
+  assert.equal(await page.locator('.quick-models button').count(), 2)
+  assert.equal(await page.locator('.quick-models details').count(), 0)
+  await page.fill('.composer textarea', 'remote pilot')
+  await page.click('.composer button.send:not(.stop)')
+  await page.waitForSelector('.msg.fast-lane >> text=Pilot remote pilot')
+  await page.click('.quick-models button:has-text("Sonnet")')
+  await page.click('.quick-btn')
+  await page.setViewportSize({ width: 1400, height: 900 })
+  assert.equal((await local('GET', '/astra')).stats.direct, 1)
+  await local('DELETE', '/astra')
   const tapped = fs.readFileSync(TAP, 'utf8')
   assert.ok(tapped.length > 1000, 'traffic went through the relay')
-  for (const plain of ['hello through the relay', 'Echo:', 'Fake agent test', token]) assert.ok(!tapped.includes(plain), `relay saw "${plain}"`)
+  for (const plain of ['remote pilot', 'hello through the relay', 'Echo:', 'Fake agent test', token]) assert.ok(!tapped.includes(plain), `relay saw "${plain}"`)
 })
 
 test('a paired device sets and applies the default model without permission controls', async () => {
@@ -528,6 +545,7 @@ test('a device paired with the setup code has the rights of this computer, also 
   const cookie = reply.headers.get('set-cookie').split(';')[0]
   const asOwner = (method, p) => fetch(`${cloud.base}/api${p}`, { method, headers: { cookie, 'content-type': 'application/json' } })
   assert.equal((await (await asOwner('GET', '/me')).json()).origin, 'local')
+  for (const method of ['POST', 'DELETE']) assert.equal((await asOwner(method, '/astra')).status, 403)
   const listed = await asOwner('GET', '/devices')
   assert.equal(listed.status, 200)
   assert.deepEqual((await listed.json()).map((d) => [d.name, d.via, d.owner]), [['Owner laptop', 'lan', true]])

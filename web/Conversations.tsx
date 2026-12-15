@@ -786,7 +786,7 @@ function NewConversation({ project }: { project: Project }) {
     addEventListener('hashchange', on)
     return () => removeEventListener('hashchange', on)
   }, [])
-  const send = async (text: string, attachments: Attachment[], opts?: { fast: true }) => {
+  const send = async (text: string, attachments: Attachment[], opts?: { fast: true; astra?: boolean }) => {
     if (fanout) {
       const [first] = await api<Thread[]>('POST', `/projects/${project.id}/fanout`, { text, attachments, agents: fanout })
       go(`/p/${project.id}/fan/${first.fanout!.id}`)
@@ -1000,7 +1000,7 @@ export function ThreadView({ project, threadId, back, next, siblings, plain }: {
   // An agent can be stopped while it works, waits, or still runs background work after its conclusion.
   const stoppable = busy || waiting || data.background
   const elapsed = data.startedAt && <Elapsed since={data.startedAt} format={duration} />
-  const send = (text: string, attachments: Attachment[] = [], opts?: { fast: true }) => api('POST', `${base}/messages`, { text, attachments, ...opts })
+  const send = (text: string, attachments: Attachment[] = [], opts?: { fast: true; astra?: boolean }) => api('POST', `${base}/messages`, { text, attachments, ...opts })
   // Claude Code and Codex take input within a running turn; it is queued first, so it is not lost when the turn just ended.
   const steer = async (text: string, attachments: Attachment[]) => {
     const m = await api<Message>('POST', `${base}/messages`, { text, attachments })
@@ -1446,9 +1446,10 @@ function Drafts({ threadId, data, base, list }: { threadId: string; data: Thread
         const d = drafts[lane]
         return d && <MessageItem key={`draft-${lane}`} m={{ id: `draft-${lane}`, ts: new Date().toISOString(), kind: d.kind, text: d.text, modelInfo: d.modelInfo, lane: d.lane }} drafting provider={data.thread.agent.provider} decisions={NONE} active={false} answers={NO_ANSWERS} setAnswer={nothing} send={nothing} base={base} highlight="" match="" onCommit={nothing} />
       })}
-      {data.answering && !drafts.fast && (
+      {data.answering && (
         <div class="working-row fast">
           <span class="spinner" /> <Rabbit size={14} /> {t('The fast lane is answering…')}
+          <button class="status stop-work" onClick={() => api('POST', base + '/stop-fast')}>{t('Stop')}</button>
         </div>
       )}
     </>
@@ -1680,7 +1681,7 @@ const MessageItem = memo(function MessageItem({ m, provider, workflow, decisions
         {worked ? <span class="muted">{t('Worked for {time}', { time: duration(worked) })}</span> : null}
         {m.kind === 'question' && <span class="muted">{t('Your turn')}</span>}
         {m.kind === 'user' && m.lane && <span class="lane-chip"><Rabbit size={12} /> {t('Quick question')}</span>}
-        {m.handedOff && <span class="lane-chip" title={t('The fast lane passed this on to the agent: it needs the project, tools or actions')}><Rabbit size={12} /> {t('Passed to the agent')}</span>}
+        {m.handedOff && <span class="lane-chip" title={t('The fast lane needs help from the agent or is unavailable.')}><Rabbit size={12} /> {t('Passed to the agent')}</span>}
         {m.modelInfo?.model && <span class="muted">{m.modelInfo.model}{m.modelInfo.reasoning && ` · ${t('{level} effort', { level: effortLabel(m.modelInfo.reasoning) })}`}</span>}
         {m.text && <button class="icon-btn copy-message" title={copyState || t('Copy message')} aria-label={copyState || t('Copy message')} onClick={copy}>{copyState === 'Copied' ? <Check size={13} /> : <Copy size={13} />}</button>}
         {copyState && <span class="muted" role="status">{copyState}</span>}

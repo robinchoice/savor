@@ -643,7 +643,7 @@ function StartAnywhere({ projects, initial, autoFocus, importText }: { projects:
     history.replaceState(null, '', `${location.pathname}${location.search}${route}${params.size ? `?${params}` : ''}`)
     dispatchEvent(new HashChangeEvent('hashchange'))
   }
-  const send = async (text: string, attachments: Attachment[], opts?: { fast: true }) => {
+  const send = async (text: string, attachments: Attachment[], opts?: { fast: true; astra?: boolean }) => {
     const t = await api<Thread>('POST', `/projects/${project.id}/threads`, { text, attachments, agent: agent ?? project.agent, inbox: automatic, ...opts })
     go(`/all/inbox/${project.id}/${t.id}`)
   }
