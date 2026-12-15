@@ -7,7 +7,7 @@ import { t, tx } from './i18n'
 // The last answer, so a menu shows the limits as soon as it opens.
 let last: Usage[] = []
 
-// How much of the Claude and Codex subscription limits is used, refreshed every minute. Stale values
+// How much of the subscription limits is used, refreshed every minute. Stale values
 // are asked for again every few seconds until the agents have answered.
 export function useUsage() {
   const [usage, setUsage] = useState(last)
@@ -64,7 +64,7 @@ export function UsageBars({ usage }: { usage: Usage }) {
 
 // "Weekly · Fable" → "Fable", "5 hours" → "5h": short enough for the status bar.
 const short = (label: string) =>
-  label.replace(/^Weekly · /, '').replace(/^Weekly$/, t('week')).replace(/^(\d+) (h|d|m)\w*$/, '$1$2')
+  label.replace(/^Weekly · /, '').replace(/^Weekly$/, t('week')).replace(/^Monthly$/, t('month')).replace(/^(\d+) (h|d|m)\w*$/, '$1$2')
 
 // The limits in the status bar: per agent the least that is left as a bar, then what is left of each limit.
 // A click shows when they reset.
@@ -88,6 +88,7 @@ export function UsageStatus() {
         {usage.map((u) => (
           <span key={u.provider} class="status-agent">
             <ProviderIcon provider={u.provider} size={13} />
+            {u.provider === 'opencode' && 'Go'}
             <span class="mini-bar">
               <i class={least(u) <= 10 ? 'low' : ''} style={{ width: `${least(u)}%` }} />
             </span>

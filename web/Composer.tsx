@@ -867,7 +867,7 @@ export function AgentMenu({ agent, agents, setAgent, close, settings }: { settin
                 <ProviderIcon provider={p.id} size={16} />
                 <span>
                   {p.name}
-                  {l ? <small>{t('{n}% left', { n: l.left })} · {tx(l.label)}</small> : p.modes && <small>{status(p)}</small>}
+                  {l ? <small>{p.id === 'opencode' && 'Go · '}{t('{n}% left', { n: l.left })} · {tx(l.label)}</small> : p.modes && <small>{status(p)}</small>}
                   {l && (
                     <span class={`ap-limit ${l.left <= 10 ? 'low' : ''}`}>
                       <i style={{ width: `${l.left}%` }} />
@@ -881,7 +881,7 @@ export function AgentMenu({ agent, agents, setAgent, close, settings }: { settin
         <div class="ap-pane">
           {selectedUsage && (
             <div class="ap-usage">
-              <div class="menu-label">{t('Limits')}</div>
+              <div class="menu-label">{selectedUsage.provider === 'opencode' && 'Go · '}{t('Limits')}</div>
               <UsageBars usage={selectedUsage} />
             </div>
           )}

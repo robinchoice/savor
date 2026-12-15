@@ -249,8 +249,7 @@ export async function listSkills(provider: string, cwd: string): Promise<SkillIn
 }
 
 // How much of each subscription limit is used, as the agents report it: Claude Code's /usage, Codex's
-// rate limits. OpenCode has no subscription of its own. An agent without a
-// subscription, or one that does not answer, is left out.
+// rate limits and OpenCode Go’s usage endpoint.
 interface UsageWindow { label: string; percent: number; resets: string | null; resetsAt?: number | null; limitId?: string | null }
 export interface Usage { provider: Provider; name: string; windows: UsageWindow[] }
 
@@ -282,7 +281,7 @@ async function readClaudeUsage() {
   return claudeLimits
 }
 
-const usageProbes: Partial<Record<Provider, () => Promise<UsageWindow[]>>> = {
+const usageProbes: Partial<Record<Provider, (agent: ProviderInfo) => Promise<UsageWindow[] | null>>> = {
   // A window whose reset has passed starts over.
   async claude() {
     const limits = await readClaudeUsage()
@@ -307,6 +306,25 @@ const usageProbes: Partial<Record<Provider, () => Promise<UsageWindow[]>>> = {
         limitId: l.limitId,
       })))
   },
+  async opencode(agent) {
+    if (!agent.models.some((m) => m.id.startsWith('opencode-go/'))) return null
+    const auth = JSON.parse(await fs.promises.readFile(OPENCODE_AUTH, 'utf8').catch(() => '{}'))['opencode-go']
+    if (auth?.type !== 'api' || !auth.key) return null
+    const response = await fetch('https://opencode.ai/inference/go/v1/usage', {
+      headers: { Authorization: `Bearer ${auth.key}` },
+      redirect: 'error',
+      signal: AbortSignal.timeout(5000),
+    })
+    if (response.status === 401 || response.status === 403) return null
+    if (!response.ok) return []
+    const { usage } = await response.json()
+    return [['rolling', '5 hours'], ['weekly', 'Weekly'], ['monthly', 'Monthly']].map(([id, label]) => {
+      const { percent, resetsAt } = usage[id]
+      const reset = Date.parse(resetsAt)
+      if (!Number.isInteger(percent) || percent < 0 || percent > 100 || !Number.isFinite(reset)) throw new Error('Invalid OpenCode Go usage')
+      return { label, percent, resets: resetTime(reset / 1000), limitId: 'opencode-go' }
+    })
+  },
 }
 
 export const knownUsage = () => usage
@@ -323,9 +341,12 @@ export function listUsage(fresh = false, working = false): Promise<(Usage & { st
             agents
               .filter((a) => a.installed && a.signedIn && usageProbes[a.id])
               .map(async (a) => {
-                const windows = await usageProbes[a.id]!().catch(() => [])
-                // An agent that does not answer this time keeps its last known values.
-                return { provider: a.id, name: a.name, windows: windows.length ? windows : (usage.find((u) => u.provider === a.id)?.windows ?? []), stale: !windows.length }
+                const windows = await usageProbes[a.id]!(a).catch(() => [])
+                const name = a.id === 'opencode' ? 'OpenCode Go' : a.name
+                // A failed probe keeps the last values. A missing subscription (null) clears them.
+                const stale = windows?.length === 0
+                const shown = stale ? usage.find((u) => u.provider === a.id)?.windows : windows
+                return { provider: a.id, name, windows: shown ?? [], stale }
               }),
           )
         ).filter((u) => u.windows.length),
