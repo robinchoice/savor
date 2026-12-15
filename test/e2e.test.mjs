@@ -4634,3 +4634,48 @@ test('on a phone the bar below a conversation swipes to its neighbours, and a re
     await page.setViewportSize({ width: 1400, height: 900 })
   }
 })
+
+test('apply the default model to open conversations without interrupting questions or approvals', async () => {
+  const project = (await api('POST', '/projects', { path: path.join(TMP, 'models'), create: true })).body
+  const p = '/projects/' + project.id
+  const start = async (text) => p + '/threads/' + (await api('POST', p + '/threads', { text, agent: { provider: 'claude', permissionMode: 'manual' } })).body.id
+  const read = async (path) => (await api('GET', path)).body
+  const done = await start('finished')
+  await until(async () => (await read(done)).messages.some((m) => m.kind === 'conclusion'))
+  await api('PATCH', done, { completed: true })
+  const waiting = await start('ask: Continue?')
+  const active = await start('approve: command')
+  let approval
+  await until(async () => (approval = (await read(active)).messages.find((m) => m.approval?.status === 'pending')))
+  await until(async () => (await read(waiting)).decisions.length)
+  const before = await read(waiting)
+  const workflow = (await api('POST', p + '/workflows', { name: 'Fixed', prompt: 'fixed', agent: { provider: 'claude', model: 'opus' } })).body
+  const run = (await api('POST', p + '/workflows/' + workflow.id + '/run')).body
+  const fallback = await read('/fallback')
+  const choice = { provider: 'codex', model: 'custom-model' }
+  await api('PUT', '/agent', { ...choice, permissionMode: 'full-access' })
+  assert.equal((await api('PUT', '/agent/model', { ...choice, model: 'stale', apply: true })).status, 400)
+  const applied = await api('PUT', '/agent/model', { ...choice, apply: true })
+  assert.equal(applied.status, 200)
+  const projects = await read('/projects')
+  assert.equal(applied.body.projects, projects.length)
+  assert.ok(projects.every((p) => p.agent.model === choice.model && p.agent.permissionMode !== 'full-access'))
+  assert.equal((await read(done)).thread.agent.provider, 'claude')
+  assert.deepEqual((await read(waiting)).decisions, before.decisions)
+  assert.deepEqual((await read(waiting)).messages, before.messages)
+  assert.equal((await read(waiting)).thread.agent.model, choice.model)
+  assert.equal((await read(waiting)).thread.agent.permissionMode, 'default')
+  assert.equal((await read(p + '/threads/' + run.id)).thread.agent.model, 'opus')
+  assert.equal((await read(p + '/workflows')).find((w) => w.id === workflow.id).agent.model, 'opus')
+  assert.deepEqual((await read('/fallback')).agents, fallback.agents)
+  await api('POST', active + '/messages', { text: 'next turn' })
+  await api('POST', active + '/approvals/' + approval.id, { choice: 'deny' })
+  await until(async () => (await read(active)).messages.some((m) => m.text?.startsWith('Codex echo: next turn')))
+  assert.equal((await read(active)).messages.find((m) => m.text === 'Permission: deny').modelInfo.provider, 'claude')
+  const device = (await redeem((await api('POST', '/devices/pairing')).body.code, 'Model test')).headers.get('set-cookie').split(';')[0]
+  assert.equal((await api('PUT', '/agent', choice, device)).status, 403)
+  assert.equal((await api('PUT', '/agent/model', { ...choice, permissionMode: 'full-access' }, device)).status, 403)
+  assert.equal((await api('PUT', '/agent/model', { ...choice, model: '--unsafe' }, device)).status, 400)
+  assert.equal((await api('PUT', '/agent/model', { ...choice, provider: 'unknown' }, device)).status, 400)
+  assert.equal((await api('PUT', '/agent/model', choice, device)).body.permissionMode, 'default')
+})

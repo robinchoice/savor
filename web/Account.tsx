@@ -232,7 +232,7 @@ function LetDeviceIn() {
 }
 
 // Which agent CLIs are installed on this computer and signed in, and the agent new projects start with.
-function Agents({ cloud }: { cloud: boolean }) {
+function Agents({ cloud, local }: { cloud: boolean; local: boolean }) {
   const [again, setAgain] = useState(0)
   const agents = useAgents(again)
   const [gh, reloadGh] = useGitHub(cloud)
@@ -247,11 +247,28 @@ function Agents({ cloud }: { cloud: boolean }) {
     return () => document.removeEventListener('pointerdown', outside)
   }, [menu])
   const info = agent && agents?.find((a) => a.id === agent.provider)
-  const setAgent = (next: AgentConfig) =>
-    api('PUT', '/agent', next).then(
-      () => (setError(''), reload()),
-      (e) => setError((e as Error).message),
-    )
+  const [result, setResult] = useState('')
+  const [saving, setSaving] = useState(false)
+  const setAgent = async (next: AgentConfig, apply = false) => {
+    const { provider, model } = next
+    const name = PROVIDER_NAMES[provider] + ' · ' + (model || t('Default'))
+    if (apply && !confirm(t('Use {name} in all projects and open conversations, including waiting ones? Current replies will finish first. Permissions may be restricted. Completed conversations, runs with a fixed agent and fallback stay unchanged.', { name }))) return
+    setSaving(true)
+    setResult('')
+    setError('')
+    try {
+      if (apply) {
+        const counts = await api<{ projects: number; conversations: number }>('PUT', '/agent/model', { provider, model, apply })
+        setResult(t('Applied {name} · Projects {projects} · Open conversations {conversations}', { name, ...counts }))
+      } else if (local) await api('PUT', '/agent', next)
+      else await api('PUT', '/agent/model', { provider, model })
+    } catch (e) {
+      setError(t((e as Error).message))
+    } finally {
+      await reload()
+      setSaving(false)
+    }
+  }
   return (
     <details class="box">
       <summary>
@@ -270,13 +287,15 @@ function Agents({ cloud }: { cloud: boolean }) {
               </span>
               <AgentButton agent={agent} info={info} open={menu} toggle={() => setMenu(!menu)} />
             </div>
-            <ModeCards agent={agent} info={info} onPick={(permissionMode) => setAgent({ ...agent, permissionMode })} />
+            <button class="ghost" disabled={saving} onClick={() => setAgent(agent, true)}>{t('Apply model to all projects and open conversations')}</button>
+            {result && <small role="status">{result}</small>}
+            {local && <ModeCards agent={agent} info={info} onPick={(permissionMode) => setAgent({ ...agent, permissionMode })} />}
           </>
         )}
-        {menu && agent && info && <AgentMenu agent={agent} agents={agents ?? []} setAgent={setAgent} close={() => setMenu(false)} />}
-        <FallbackList />
+        {menu && agent && info && <AgentMenu settings={local ? 'local' : 'remote'} agent={agent} agents={agents ?? []} setAgent={setAgent} close={() => setMenu(false)} />}
+        {local && <FallbackList />}
         {/* Signed out agents sign in here too, like in the setup; on a Savor Cloud server, so does GitHub. */}
-        {agents?.map((a) => (
+        {local && agents?.map((a) => (
           <AgentStatusRow key={a.id} agent={a} onSignedIn={() => void fetchAgents(true).then(() => setAgain(again + 1))} />
         ))}
         {cloud && <GitHubRow gh={gh} onDone={reloadGh} />}
@@ -698,7 +717,7 @@ export function AccountDialog({ me, projects, toggleAwake, open, onClose }: { me
           {desktop?.computers ? <DesktopComputers /> : !local && loadProfile() && <Computers />}
           {local && <MyDevices me={me} projects={projects} />}
           {me.approver && <LetDeviceIn />}
-          {local && <Agents cloud={!!me.cloud} />}
+          <Agents local={local} cloud={local && !!me.cloud} />
           {local && <VoiceInput />}
           <details class="box">
             <summary>

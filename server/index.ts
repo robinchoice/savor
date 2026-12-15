@@ -23,7 +23,7 @@ import { newNonce, securityHeaders, withNonce } from '../shared/headers.js'
 import { fanoutBranches } from '../shared/fanout.js'
 import { handleMcp } from './mcp.js'
 import { formContent } from './session.js'
-import { isUnsafe, listAgents, listSkills, listUsage, mergeAgent, safeAgent } from './providers.js'
+import { STATIC, isUnsafe, listAgents, listSkills, listUsage, mergeAgent, safeAgent } from './providers.js'
 import { month, nextRun, runEarly, runs, runWorkflow, syncSchedules, validateCron } from './scheduler.js'
 import { preflightSchema } from './workflow-results.js'
 import * as git from './git.js'
@@ -216,6 +216,51 @@ route('PUT', '/agent', (_, b, ctx) => {
   store.saveState(s)
   emit({ type: 'health' })
   return s.agent
+})
+route('PUT', '/agent/model', (_, b, ctx) => {
+  if (!ctx.auth.device) localOnly(ctx)
+  if (Object.keys(b).some((key) => !['provider', 'model', 'apply'].includes(key))) throw new Forbidden('Only the provider and model can be changed here.')
+  const { provider, model } = b
+  if (typeof provider !== 'string' || !Object.hasOwn(STATIC, provider) || typeof model !== 'string' || /^-|[\x00-\x1f]/.test(model))
+    throw new BadRequest('Invalid provider or model.')
+  const choice = { provider: provider as store.Provider, model }
+  const select = (current: store.AgentConfig) => {
+    const mode = current.permissionMode
+    if (provider === current.provider && (ctx.auth.origin === 'local' || !isUnsafe(provider, mode)))
+      return agentFrom(ctx, current, choice)
+    let permissionMode = STATIC[choice.provider].defaultMode
+    if (['plan', 'read-only', 'dontAsk'].includes(mode) || (ctx.auth.origin !== 'local' && mode === 'manual'))
+      permissionMode = provider === 'codex' ? 'read-only' : 'plan'
+    else if (!['auto', 'auto-review'].includes(mode))
+      permissionMode = provider === 'codex' ? 'default' : provider === 'claude' ? 'manual' : ctx.auth.origin === 'local' ? 'build' : 'plan'
+    return agentFrom(ctx, current, { ...choice, permissionMode })
+  }
+  const s = store.state()
+  const current = s.agent ?? store.defaultAgent()
+  if (b.apply !== true) {
+    s.agent = select(current)
+    store.saveState(s)
+    emit({ type: 'health' })
+    return s.agent
+  }
+  if (current.provider !== provider || current.model !== model) throw new BadRequest('The default model changed. Check the selection and try again.')
+  const projects = store.listProjects()
+  let conversations = 0
+  for (const p of projects) {
+    store.updateProject(p.id, { agent: select(p.agent) })
+    const fixed = new Set(store.listWorkflows(p).filter((w) => w.agent).map((w) => w.id))
+    for (const t of store.listThreads(p)) {
+      if (t.completed || (t.workflow && fixed.has(t.workflow.id))) continue
+      conversations++
+      const agent = select(t.agent)
+      const changed = t.agent.provider !== provider || t.agent.model !== model
+      if (!changed && !t.preferred && agent.permissionMode === t.agent.permissionMode) continue
+      store.saveThread(p, { ...t, agent, preferred: null, context: changed ? null : t.context })
+      emit({ type: 'thread', projectId: p.id, threadId: t.id })
+    }
+  }
+  emit({ type: 'projects' })
+  return { projects: projects.length, conversations }
 })
 // The agents every conversation goes on with at a usage limit, in their order (agents.ts).
 route('GET', '/fallback', () => agents.fallbackSettings())

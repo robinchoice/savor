@@ -106,7 +106,7 @@ function buildServer(p: Project, tid: string) {
       if (r.ack && r.ack.text !== text) throw new Error('This request already has a different acknowledgement message.')
       if (summary) store.updateThread(p, tid, { summary })
       if (label) setLabel(label)
-      r.ack ??= { text, id: agents.post(p, tid, { kind: 'ack', text, modelInfo: modelInfo() }).id }
+      r.ack ??= { text, id: agents.post(p, tid, { kind: 'ack', text }).id }
       return ok({ id: r.ack.id })
     },
   )
@@ -122,7 +122,7 @@ function buildServer(p: Project, tid: string) {
       const r = agents.request(p, tid)
       const prev = r.updates.get(idempotencyKey)
       if (prev && prev.text !== text) throw new Error(`idempotencyKey ${idempotencyKey} was already used with different text.`)
-      if (!prev) r.updates.set(idempotencyKey, { text, id: agents.post(p, tid, { kind: 'update', text, key: idempotencyKey, modelInfo: modelInfo() }).id })
+      if (!prev) r.updates.set(idempotencyKey, { text, id: agents.post(p, tid, { kind: 'update', text, key: idempotencyKey }).id })
       return ok({ id: r.updates.get(idempotencyKey)!.id })
     },
   )
@@ -156,7 +156,7 @@ function buildServer(p: Project, tid: string) {
         if (r.conclusion.key !== key) throw new Error('This request already has a conclusion. Finish your turn and wait for new input.')
         return ok({ id: r.conclusion.id, note: 'Already delivered. Finish your turn now.' })
       }
-      const msg = agents.post(p, tid, { kind: 'conclusion', text, questions, suggestions, commits, modelInfo: modelInfo() })
+      const msg = agents.post(p, tid, { kind: 'conclusion', text, questions, suggestions, commits })
       r.conclusion = { key, id: msg.id }
       agents.markConcluded(tid, msg.id)
       if (summary) store.updateThread(p, tid, { summary })

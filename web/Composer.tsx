@@ -788,7 +788,7 @@ export function AgentButton({ agent, info, open, toggle }: { agent: AgentConfig;
 }
 
 // Agents on the left, the chosen agent's model, effort and permissions on the right. Changes apply right away.
-export function AgentMenu({ agent, agents, setAgent, close }: { agent: AgentConfig; agents: ProviderInfo[]; setAgent: (a: AgentConfig) => void; close: () => void }) {
+export function AgentMenu({ agent, agents, setAgent, close, settings }: { settings?: 'local' | 'remote'; agent: AgentConfig; agents: ProviderInfo[]; setAgent: (a: AgentConfig) => void; close: () => void }) {
   const ref = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     // As wide as the composer above or below it. Narrow screens get a bottom sheet from the stylesheet.
@@ -811,11 +811,16 @@ export function AgentMenu({ agent, agents, setAgent, close }: { agent: AgentConf
   }, [])
   const info = agents.find((a) => a.id === agent.provider)
   const usage = useUsage()
-  const [presets] = useApi<Preset[]>('/presets', (e) => e.type === 'presets')
+  const modelOnly = settings === 'remote'
+  const [presets] = useApi<Preset[]>(modelOnly ? null : '/presets', (e) => e.type === 'presets')
   const [presetName, setPresetName] = useState<string | null>(null)
   const [error, setError] = useState('')
   const set = (patch: Partial<AgentConfig>) => setAgent({ ...agent, ...patch })
-  const automaticMode = info?.modes.find((m) => m.id === 'auto' || m.id === 'auto-review')?.id ?? agent.permissionMode
+  const automaticMode = settings ? agent.permissionMode : info?.modes.find((m) => m.id === 'auto' || m.id === 'auto-review')?.id ?? agent.permissionMode
+  const pickModel = (model: string) => {
+    set({ model, permissionMode: automaticMode })
+    if (settings) close()
+  }
   const choose = (p: ProviderInfo) => set(agentFor(p.id, p))
   const efforts = effortsOf(agent, info)
   const models = info?.models ?? []
@@ -881,7 +886,7 @@ export function AgentMenu({ agent, agents, setAgent, close }: { agent: AgentConf
               {listed.map((m) => {
                 const { name, detail } = describeModel(m)
                 return (
-                  <button key={m.id} class={`ap-model ${agent.model === m.id ? 'selected' : ''}`} onClick={() => set({ model: m.id, permissionMode: automaticMode })}>
+                  <button key={m.id} class={`ap-model ${agent.model === m.id ? 'selected' : ''}`} onClick={() => pickModel(m.id)}>
                     <b>
                       {m.id === '' ? t('Default') : name}
                       {m.id === '' && name !== m.label && <span class="ap-tag">{name}</span>}
@@ -892,10 +897,19 @@ export function AgentMenu({ agent, agents, setAgent, close }: { agent: AgentConf
                 )
               })}
             </div>
-          ) : (
+          ) : settings ? null : (
             <input placeholder={t('Default')} value={agent.model} onInput={(e) => set({ model: e.currentTarget.value, permissionMode: automaticMode })} />
           )}
-          {efforts.length > 0 && (
+          {settings && (
+            <form class="row" onSubmit={(e) => {
+              e.preventDefault()
+              pickModel(String(new FormData(e.currentTarget).get('model')).trim())
+            }}>
+              <input key={agent.provider} name="model" placeholder={t('Custom model ID')} aria-label={t('Custom model ID')} />
+              <button class="ghost">{t('Save')}</button>
+            </form>
+          )}
+          {!modelOnly && efforts.length > 0 && (
             <>
               <div class="menu-label">
                 {t('Effort')} <span>{EFFORT_DETAIL[agent.reasoning]}</span>
@@ -909,7 +923,7 @@ export function AgentMenu({ agent, agents, setAgent, close }: { agent: AgentConf
               </div>
             </>
           )}
-          {info?.fast && (
+          {!modelOnly && info?.fast && (
             <button class="ap-row" role="switch" aria-checked={agent.fast} onClick={() => set({ fast: !agent.fast })}>
               <Zap size={15} class="agent-fast" />
               <span>
@@ -921,7 +935,7 @@ export function AgentMenu({ agent, agents, setAgent, close }: { agent: AgentConf
               </span>
             </button>
           )}
-          {ultracodeOf(agent, info) && (
+          {!modelOnly && ultracodeOf(agent, info) && (
             <button class="ap-row" role="switch" aria-checked={agent.ultracode} onClick={() => set({ ultracode: !agent.ultracode })}>
               <Sparkles size={15} class="agent-fast" />
               <span>
@@ -933,7 +947,7 @@ export function AgentMenu({ agent, agents, setAgent, close }: { agent: AgentConf
               </span>
             </button>
           )}
-          {info?.modes.length ? (
+          {!modelOnly && info?.modes.length ? (
             <>
               <div class="menu-label">{t('Permissions')}</div>
               <div role="radiogroup" aria-label={t('Permissions')}>
@@ -951,7 +965,7 @@ export function AgentMenu({ agent, agents, setAgent, close }: { agent: AgentConf
             </>
           ) : null}
         </div>
-        <div class="ap-foot">
+        {!modelOnly && <div class="ap-foot">
           {presets?.map((p) => (
             <span key={p.id} class={`ap-preset ${JSON.stringify(p.agent) === JSON.stringify(agent) ? 'selected' : ''}`}>
               <button title={`${PROVIDER_NAMES[p.agent.provider] ?? p.agent.provider} · ${agentSummary(p.agent, agents.find((a) => a.id === p.agent.provider))}`} onClick={() => setAgent(p.agent)}>
@@ -982,7 +996,7 @@ export function AgentMenu({ agent, agents, setAgent, close }: { agent: AgentConf
             </form>
           )}
           {error && <div class="error-text">{error}</div>}
-        </div>
+        </div>}
       </div>
     </>
   )

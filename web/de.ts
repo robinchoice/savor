@@ -1,5 +1,12 @@
 // German texts, keyed by the English ones in t('…'). Placeholders such as {n} stay as they are.
 const de: Record<string, string> = {
+  'Apply model to all projects and open conversations': 'Modell für alle Projekte und offenen Chats übernehmen',
+  'Use {name} in all projects and open conversations, including waiting ones? Current replies will finish first. Permissions may be restricted. Completed conversations, runs with a fixed agent and fallback stay unchanged.': '{name} für alle Projekte und offenen Chats übernehmen, auch für wartende? Laufende Antworten werden noch fertig. Rechte können eingeschränkt werden. Abgeschlossene Chats, Workflow-Läufe mit festem Agenten und der Fallback bleiben unverändert.',
+  'Applied {name} · Projects {projects} · Open conversations {conversations}': '{name} übernommen · Projekte {projects} · Offene Chats {conversations}',
+  'The default model changed. Check the selection and try again.': 'Das Standardmodell hat sich geändert. Prüfe die Auswahl und versuche es erneut.',
+  'Invalid provider or model.': 'Ungültiger Anbieter oder ungültiges Modell.',
+  'Only the provider and model can be changed here.': 'Hier lassen sich nur Anbieter und Modell ändern.',
+  'Custom model ID': 'Eigene Modell-ID',
   'Quick': 'Schnell',
   'Quick answer: a fast model without tools answers right away and passes the question to the agent when it needs the project': 'Schnellantwort: Ein schnelles Modell ohne Werkzeuge antwortet sofort und gibt die Frage an den Agenten weiter, wenn sie das Projekt braucht',
   'Ask the fast lane': 'Die Schnellspur fragen',

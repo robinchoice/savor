@@ -48,7 +48,7 @@ const requests = new Map<string, RequestState>()
 const busy = new Map<string, string>() // threadId → turn start
 const turnConclusion = new Map<string, string>()
 // `ending`: the idle timer asked the session to exit and its process has not gone yet.
-const sessions = new Map<string, { session: Session; idleTimer?: NodeJS.Timeout; ending?: boolean }>()
+const sessions = new Map<string, { session: Session; agent: AgentConfig; idleTimer?: NodeJS.Timeout; ending?: boolean }>()
 const stopped = new Set<string>() // threads whose last turn the user stopped: don't pump the queue
 const approvals = new Map<string, (answer: { choice: string; content?: Record<string, unknown> }) => void>() // approval message id → resolver
 const questions = new Map<string, (answers: Answer[]) => void>() // decision group id → resolver
@@ -103,7 +103,8 @@ export function request(p: Project, tid: string) {
 }
 
 export function post(p: Project, tid: string, m: Omit<Message, 'id' | 'ts'>) {
-  const msg = store.appendMessage(p, tid, { modelInfo: store.getThread(p, tid).agent, ...m })
+  const active = busy.has(tid) && sessions.get(tid)?.agent
+  const msg = store.appendMessage(p, tid, { modelInfo: active || store.getThread(p, tid).agent, ...m })
   // The message replaces its draft; the UI keeps showing the draft until it has the message.
   if (m.kind !== 'user') setDraft(p, tid, null, m.lane)
   emit({ type: 'message', projectId: p.id, threadId: tid })
@@ -573,7 +574,7 @@ function sessionFor(p: Project, thread: Thread): Session {
     : provider === 'codex' ? new CodexSession(host, thread)
     : new AcpSession(host, thread)
   holder.session = session
-  sessions.set(tid, { session })
+  sessions.set(tid, { session, agent: thread.agent })
   return session
 }
 
@@ -603,6 +604,7 @@ function hostFor(p: Project, thread: Thread, holder: { session?: Session }): Hos
     context: (tokens, window) => {
       if (!mine()) return
       const t = store.getThread(p, tid)
+      if (t.agent.provider !== thread.agent.provider || t.agent.model !== thread.agent.model) return
       // Saved as it is: this is no change to the conversation, so its place in the list stays.
       store.saveThread(p, { ...t, context: { tokens, window: window ?? t.context?.window ?? null } })
     },
@@ -672,7 +674,7 @@ export function askUser(p: Project, tid: string, msg: Message, qs: Question[]) {
 }
 
 function askQuestions(p: Project, tid: string, qs: Question[]) {
-  const msg = post(p, tid, { kind: 'question', modelInfo: store.getThread(p, tid).agent })
+  const msg = post(p, tid, { kind: 'question' })
   askUser(p, tid, msg, qs)
   return new Promise<Answer[]>((resolve) => questions.set(msg.id, resolve))
 }

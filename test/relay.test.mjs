@@ -243,6 +243,42 @@ test('pair through the relay and work on the project remotely', async () => {
   for (const plain of ['hello through the relay', 'Echo:', 'Fake agent test', token]) assert.ok(!tapped.includes(plain), `relay saw "${plain}"`)
 })
 
+test('a paired device sets and applies the default model without permission controls', async () => {
+  const [, pid, tid] = page.url().match(/#\/p\/(\w+)\/t\/(\w+)/)
+  const thread = `/projects/${pid}/threads/${tid}`
+  const before = (await local('GET', thread)).thread.agent
+  await page.click('.account')
+  await page.click('.account-dialog summary:has-text("Agents")')
+  await page.click('.account-dialog .agent-btn')
+  assert.equal(await page.locator('.account-dialog .agent-menu [role=radio]').count(), 0)
+  await page.click('.account-dialog .ap-model:has-text("Haiku")')
+  await until(async () => (await local('GET', '/agent')).model === 'fake-haiku')
+  const apply = page.getByText('Apply model to all projects and open conversations')
+  page.once('dialog', (d) => d.dismiss())
+  await apply.click()
+  assert.deepEqual((await local('GET', thread)).thread.agent, before)
+  await page.evaluate(() => {
+    const stringify = JSON.stringify
+    JSON.stringify = (value, ...args) => {
+      if (value?.apply === true) {
+        JSON.stringify = stringify
+        value.permissionMode = 'bypassPermissions'
+      }
+      return stringify(value, ...args)
+    }
+  })
+  page.once('dialog', (d) => d.accept())
+  await apply.click()
+  await page.waitForSelector('.account-dialog .error-text:has-text("Only the provider and model")')
+  assert.deepEqual((await local('GET', thread)).thread.agent, before)
+  page.once('dialog', (d) => d.accept())
+  await apply.click()
+  await page.waitForSelector('.account-dialog [role=status]:has-text("Open conversations 1")')
+  assert.deepEqual((await local('GET', thread)).thread.agent, { ...before, model: 'fake-haiku' })
+  assert.equal((await local('GET', '/projects'))[0].agent.model, 'fake-haiku')
+  await page.click('.account-dialog >> text=Done')
+})
+
 test('twenty phone photos go through the relay in one message, and a reply too large for the relay leaves the connection up', async () => {
   // A 12-megapixel photo, several MB like the ones from a phone.
   const photo = Buffer.from(
