@@ -1321,7 +1321,13 @@ test('a recording without speech or sound says so instead of leaving the compose
 
 test('voice input offers to download a speech model that is missing', async () => {
   const { models } = (await api('PUT', '/voice/model', { id: 'whisper-small' })).body
-  assert.deepEqual(models.map((m) => [m.id, m.installed]), [['parakeet-v3', true], ['whisper-small', false], ['whisper-turbo', false]])
+  assert.deepEqual(models.map((m) => [m.id, m.installed]), [
+    ['parakeet-v3', true],
+    ['cohere-transcribe-2-nano', false],
+    ['cohere-transcribe-2', false],
+    ['whisper-small', false],
+    ['whisper-turbo', false],
+  ])
   assert.equal((await api('PUT', '/voice/model', { id: 'no-such-model' })).status, 404)
   await newConversation()
   await page.click('.voice button[title="Voice input"]')

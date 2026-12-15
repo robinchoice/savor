@@ -382,7 +382,7 @@ function VoiceInput() {
             <span>
               <b>{m.name}</b>
               <small class="muted">
-                {m.detail} {megabytes(m.size)} · {m.license}
+                {t(m.detail)} {megabytes(m.size)} · {m.license}
               </small>
               {m.error && <small class="error-text">{m.error}</small>}
             </span>

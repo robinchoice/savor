@@ -88,6 +88,8 @@ const de: Record<string, string> = {
   'Add an agent': 'Weiteren Agenten hinzufügen',
   'Agents at a known limit are skipped, also before a new conversation starts. Once the limit of the agent a conversation had resets, its next request goes back to it. When all are at their limit, the conversation waits for the earliest reset.': 'Agenten mit bekanntem Limit werden übersprungen, auch schon vor dem Start eines neuen Gesprächs. Ist das Limit des ursprünglichen Agenten zurückgesetzt, geht der nächste Auftrag wieder an ihn. Sind alle am Limit, wartet das Gespräch auf den frühesten Reset.',
   'Then each project keeps the agent it last used': 'Danach behält jedes Projekt den Agenten, den es zuletzt genutzt hat',
+  '14 languages, including English and German. Runs well without a GPU.': '14 Sprachen, darunter Deutsch und Englisch. Läuft auch ohne GPU gut.',
+  '14 languages, including English and German. Recommended for computers with a GPU or Apple Silicon.': '14 Sprachen, darunter Deutsch und Englisch. Empfohlen für Computer mit GPU oder Apple Silicon.',
   'Voice input': 'Spracheingabe',
   'Remove': 'Entfernen',
   'Download': 'Herunterladen',

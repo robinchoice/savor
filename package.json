@@ -43,7 +43,7 @@
     "croner": "^10.0.1",
     "node-pty": "1.2.0-beta.15",
     "playwright-core": "^1.63.0",
-    "transcribe-cpp": "0.3.1",
+    "transcribe-cpp": "0.6.0",
     "tsx": "^4.23.15",
     "unpdf": "^1.9.1",
     "ws": "^8.22.0",
