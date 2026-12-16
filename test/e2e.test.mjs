@@ -4733,6 +4733,7 @@ test('new Astra chats answer standalone questions without starting Codex and lea
   await login(async () => (await api('POST', '/astra')).body)
   try {
     await page.goto(base + '/#/p/' + project.id + '/new')
+    await page.waitForSelector('.new-thread .agent-btn[title^="Codex:"]:has-text("gpt-6.3-astra")')
     await page.waitForSelector('.new-thread .quick-btn[aria-pressed=false]')
     const starts = () => agentRuns().filter(r => r.agent === 'codex' && r.argv?.some(a => a.includes(project.id))).length
     await send('Was ist ein Compiler?')
@@ -4745,6 +4746,73 @@ test('new Astra chats answer standalone questions without starting Codex and lea
     await send('Was ist in unserem Projekt kaputt?')
     await page.waitForSelector('text=Codex echo: Was ist in unserem Projekt kaputt?')
     assert.equal(starts(), 2)
+  } finally {
+    await api('DELETE', '/astra')
+  }
+})
+
+test('automatic Astra from the overview keeps Pi approvals and Codex permissions on handoff', async () => {
+  const project = (await api('POST', '/projects', { path: path.join(TMP, 'pi-quick'), create: true })).body
+  const p = '/projects/' + project.id
+  const pi = { provider: 'pi', model: 'openai-codex/gpt-6.3-astra', reasoning: 'low', permissionMode: 'ask' }
+  const codex = { provider: 'codex', model: 'gpt-6.3-astra', permissionMode: 'read-only' }
+  const start = async (text, extra = {}) => {
+    const thread = (await api('POST', p + '/threads', { autoQuick: true, text, ...extra })).body
+    const url = p + '/threads/' + thread.id
+    return { url, read: async () => (await api('GET', url)).body }
+  }
+  const expectPi = async (text, handed, extra) => {
+    const { url, read } = await start(text, extra)
+    let approval
+    await until(async () => (approval = (await read()).messages.find(m => m.approval?.status === 'pending')))
+    assert.ok(approval.approval.requiresTerminal)
+    const deny = approval.approval.options.find(o => o.kind === 'deny')
+    await api('POST', url + '/approvals/' + approval.id, { choice: deny.id })
+    await until(async () => !(await read()).busy)
+    const { thread, messages } = await read()
+    assert.equal(thread.agent.provider, 'pi')
+    assert.equal(thread.agent.model, extra?.agent?.model ?? pi.model)
+    assert.equal(thread.agent.permissionMode, 'ask')
+    assert.equal(!!messages[0].handedOff, handed)
+    assert.deepEqual(messages.filter(m => m.kind === 'conclusion').map(m => m.text), ['Pi denied'])
+  }
+  await api('PATCH', p, { agent: pi })
+  await expectPi('Was ist DNS?', false)
+  await login(async () => (await api('POST', '/astra')).body)
+  try {
+    await page.goto(base + '/#/all')
+    await page.click('.start-anywhere .pill')
+    await page.click('.start-anywhere .menu button:has-text("pi-quick")')
+    await page.waitForSelector('.start-anywhere .agent-btn[title^="Pi:"]')
+    const starts = () => agentRuns().filter(r => r.agent === 'pi').length
+    const before = starts()
+    await send('Was ist HTTP?')
+    await page.waitForSelector('.msg.fast-lane >> text=Pilot Was ist HTTP?')
+    assert.equal(starts(), before)
+    await expectPi('Was ist SMTP?', true)
+    await expectPi('-2 + 5', true)
+    await expectPi('Translate to German: README.md', false)
+    await expectPi('What is UDP?', false, { autoQuick: false, agent: pi })
+    await expectPi('5 + 2', false, { attachments: [{ name: 'file.txt', dataUrl: 'data:text/plain;base64,YQ==' }] })
+    gitIn(project.path, 'init', '-q', '-b', 'main')
+    gitIn(project.path, 'commit', '-q', '--allow-empty', '-m', 'init')
+    await expectPi('8 + 1', false, { worktree: 'feature/quick' })
+    await expectPi('30% of 90', true)
+    assert.equal((await api('GET', '/astra')).body.limited, true)
+    await expectPi('2 + 1', false)
+    await api('POST', '/astra/resume')
+    await api('PATCH', p, { agent: codex })
+    const { read } = await start('What is TCP?')
+    await until(async () => (await read()).messages.at(-1).text === 'Codex echo: What is TCP?')
+    const { thread, messages } = await read()
+    assert.equal(messages[0].handedOff, true)
+    assert.equal(thread.agent.provider, 'codex')
+    assert.equal(thread.agent.permissionMode, 'read-only')
+    await expectPi('What is SMTP?', false, { agent: pi })
+    const other = { ...pi, model: 'other/gpt-6.3-astra' }
+    assert.deepEqual((await api('GET', '/projects')).body.find(item => item.id === project.id).agent, thread.agent)
+    await api('PATCH', p, { agent: other })
+    await expectPi('What is DNS?', false, { agent: other })
   } finally {
     await api('DELETE', '/astra')
   }

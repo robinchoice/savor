@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isDeepStrictEqual } from 'node:util'
 import * as store from './store.js'
 import { emit, subscribe } from './events.js'
 import { BIN, HOST, PORT, PUBLIC_URL, VERSION } from './config.js'
@@ -551,10 +552,10 @@ route('POST', '/projects/:pid/threads', (params, b, ctx) => {
   const agent = agentFrom(ctx, p.agent, b.agent ?? {})
   const worktree = typeof b.worktree === 'string' && b.worktree.trim() ? git.addWorktree(p, b.worktree.trim()) : null
   const t = store.createThread(p, { title: b.text || 'New conversation', agent, worktree, inbox: b.inbox === true })
-  if (b.agent && ctx.auth.origin === 'local') store.updateProject(p.id, { agent })
+  if (b.agent && b.autoQuick !== true && ctx.auth.origin === 'local') store.updateProject(p.id, { agent })
   emit({ type: 'thread', projectId: p.id, threadId: t.id })
   const direct = b.autoQuick === true && !b.fast && !worktree && !b.attachments?.length &&
-    agent.provider === 'codex' && agent.model === chatgpt.MODEL && !agents.atLimit('codex') &&
+    isDeepStrictEqual(agent, p.agent) && astra.usesAstra(agent) && !agents.atLimit(agent.provider) &&
     astra.canAnswerDirectly(p.name, String(b.text ?? ''))
   sendInput(p, t.id, direct ? { ...b, fast: true, astra: true } : b, ctx)
   return t

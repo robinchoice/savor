@@ -40,8 +40,8 @@ globalThis.fetch = async (url, opts) => {
   const q = b.input.at(-1).content
   if (b.model !== 'gpt-6.3-astra' || b.store !== false || !b.stream || b.tools.length || b.input.length > 5 || calls.has(q)) return reject()
   calls.add(q)
-  if (q === 'rate limit') return new Response('private failure', { status: 429 })
-  if (q === 'fail') return reject()
+  if (q === 'rate limit' || q === '30% of 90') return new Response('private failure', { status: 429 })
+  if (q === 'fail' || q === '-2 + 5') return reject()
   const event = data => 'data: ' + JSON.stringify(data) + '\n\n'
   const delta = delta => event({ type: 'response.output_text.delta', delta })
   const done = event({ type: 'response.completed', response: { status: 'completed', usage: { input_tokens: 10, input_tokens_details: { cached_tokens: 3 }, output_tokens: 2 } } })
@@ -52,6 +52,6 @@ globalThis.fetch = async (url, opts) => {
     },
   }))
   if (q === 'broken') return new Response(delta('unfinished'))
-  if (q === 'read the project') return new Response(delta('HAND') + delta('OFF') + done)
+  if (q === 'read the project' || q === 'Was ist SMTP?' || q === 'What is TCP?') return new Response(delta('HAND') + delta('OFF') + done)
   return new Response(delta('Pilot ') + delta(q) + done)
 }

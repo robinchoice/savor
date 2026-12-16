@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { EventSourceParserStream } from 'eventsource-parser/stream'
-import { HOME, readJson, writeJson } from './store.js'
-import { responses, status } from './chatgpt.js'
+import { HOME, readJson, writeJson, type AgentConfig } from './store.js'
+import { MODEL, responses, status } from './chatgpt.js'
 
 const file = path.join(HOME, 'astra-pilot.json')
 type Sample = {
@@ -15,15 +15,38 @@ type Sample = {
 let samples: Sample[] | undefined
 const history = () => samples ??= readJson<Sample[]>(file, [])
 
+export function usesAstra({ provider, model }: AgentConfig) {
+  return (provider === 'codex' && model === MODEL) ||
+    (provider === 'pi' && (model === 'openai/' + MODEL || model === 'openai-codex/' + MODEL))
+}
+
+const arithmetic = /^(?:(?:wie viel (?:ist|sind)|was (?:ist|sind)|how much is|what is) )?[+−-]?\d+(?:[.,]\d+)? *(?:[+*/×÷−-]|% *(?:von|of) ) *[+−-]?\d+(?:[.,]\d+)?\??$/i
+const translation = /^(?:übersetze (?:ins|auf) (?:englisch|deutsch)e?|translate (?:in)?to (?:english|german))$/i
+const extraction = /^(?:extrahiere (?:alle |die )?(?:zahlen|namen|daten|e-?mail(?:-adressen|s))(?: aus (?:diesem|dem folgenden) text)?|extract (?:all |the )?(?:numbers|names|dates|email(?: addresses|s))(?: from (?:this|the following) text)?)$/i
+const classification = /^(?:klassifiziere (?:(?:die )?stimmung|als positiv(?:, neutral)? oder negativ)|classify (?:(?:the )?sentiment|as positive(?:, neutral,?)? or negative))$/i
+
 export function canAnswerDirectly(projectName: string, text: string) {
   const { connected, limited } = status()
   if (!connected || limited || text.length > 500) return false
   const q = text.trim()
-  if (/^(?:wie viel ist |was ist |what is )?\d+(?:[.,]\d+)? *[+*/×−-] *\d+(?:[.,]\d+)?\??$/i.test(q)) return true
-  if (/^(?:übersetze (?:ins|auf) (?:englisch|deutsch)e?|translate (?:in)?to (?:english|german)): +\S.+$/i.test(q)) return true
+  if (arithmetic.test(q)) return true
   if (q.toLowerCase().includes(projectName.toLowerCase())) return false
+  if (/[/\\\r\n]/.test(q)) return false
+  if (/\b(?:readme|changelog|repo(?:sitory)?|projekt\w*|project\w*|datei\w*|files?|anhang|angehängt\w*|attached|attachments?|worktree|commit|branch|logs?|diff|codebase|ordner|folder|verzeichnis|quellcode|source|docs?|git)\b/i.test(q)) return false
+  if (/\b(?:hier|oben|vorige\w*|letzte\w*|aktuell\w*|heute|gestern|jetzt|unser\w*|here|above|previous|last|latest|current|today|yesterday|now|that|our|context|kontext|chat)\b/i.test(q)) return false
+  const colon = q.indexOf(':')
+  if (colon >= 0) {
+    const task = q.slice(0, colon)
+    const data = q.slice(colon + 1).trim()
+    if (!/[\p{L}\d]/u.test(data) || /^(?:this|das|it|es|diesen text|this text)[.!?]?$/i.test(data)) return false
+    const plain = data.replace(/[\w.+-]+@[\w.-]+\.[a-z]+/gi, 'email')
+    if (/\.[\p{L}_]|[<>#@]/u.test(plain)) return false
+    if (/(?:^|\s)(?:read|open|check|update|send|run|save|write|push|deploy|lies|öffne|prüfe|sende|speichere|schreibe|suche)\b/i.test(data)) return false
+    return translation.test(task) || extraction.test(task) || classification.test(task)
+  }
+  if (/\b(?:this|das)\?$/i.test(q)) return false
   return /^(?:was ist eine?|what is an?) [\p{L}][\p{L}\d-]{1,39}\?$/iu.test(q) ||
-    /^(?:(?:[Ww]as bedeutet|[Ww]ofür steht|[Ww]hat is) [A-Z]{2,10}|[Ww]hat does [A-Z]{2,10} (?:stand for|mean))\?$/.test(q)
+    /^(?:(?:[Ww]as ist|[Ww]as bedeutet|[Ww]ofür steht|[Ww]hat is) [A-Z]{2,10}|[Ww]hat does [A-Z]{2,10} (?:stand for|mean))\?$/.test(q)
 }
 
 export function summary() {
