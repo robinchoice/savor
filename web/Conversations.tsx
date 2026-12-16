@@ -902,6 +902,7 @@ export function ThreadView({ project, threadId, back, next, siblings, plain }: {
   useLayoutEffect(() => (Object.keys(answers).length ? localStorage.setItem(answersKey, JSON.stringify(answers)) : localStorage.removeItem(answersKey)), [answers])
   const listRef = useRef<HTMLDivElement>(null)
   const opened = useRef(false)
+  const historyIds = useRef<Set<string>>()
   const findRef = useRef<HTMLInputElement>(null)
 
   // A finished conversation is not what the project's tab opens again; reopened, it is.
@@ -921,7 +922,7 @@ export function ThreadView({ project, threadId, back, next, siblings, plain }: {
   useHidePanel('list', browserMode)
   useHidePanel('main', browserMode && chatHidden && !narrow)
   useEffect(() => setSeen(data?.messages.length ?? 0), [floating, !data])
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = listRef.current
     if (!el || !data || find.open) return
     const frame = requestAnimationFrame(() => {
@@ -953,7 +954,7 @@ export function ThreadView({ project, threadId, back, next, siblings, plain }: {
   }, [find.open, find.q, data?.messages])
   const currentMatch = matches.length ? matches[((find.at % matches.length) + matches.length) % matches.length] : null
   const matchSet = useMemo(() => new Set(matches), [matches])
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (currentMatch) document.getElementById(`msg-${currentMatch}`)?.scrollIntoView({ block: 'center' })
   }, [currentMatch])
   // What stop and finish do is known once the conversation has loaded, below.
@@ -997,6 +998,7 @@ export function ThreadView({ project, threadId, back, next, siblings, plain }: {
     </Panel>
   )
   const { thread, messages, decisions, busy, waiting } = data
+  historyIds.current ??= new Set(messages.map((m) => m.id))
   // An agent can be stopped while it works, waits, or still runs background work after its conclusion.
   const stoppable = busy || waiting || data.background
   const elapsed = data.startedAt && <Elapsed since={data.startedAt} format={duration} />
@@ -1277,6 +1279,7 @@ export function ThreadView({ project, threadId, back, next, siblings, plain }: {
                       {planAt.has(m.id) && planCard(planAt.get(m.id)!, false)}
                       <MessageItem
                         m={m}
+                        history={historyIds.current!.has(m.id)}
                         provider={thread.agent.provider}
                         workflow={i === 0 ? startWorkflow : undefined}
                         decisions={asked}
@@ -1285,7 +1288,7 @@ export function ThreadView({ project, threadId, back, next, siblings, plain }: {
                         setAnswer={setAnswer}
                         send={submitAnswers}
                         base={base}
-                        highlight={find.open ? find.q.trim() : ''}
+                        highlight={matchSet.has(m.id) ? find.q.trim() : ''}
                         match={matchSet.has(m.id) ? (m.id === currentMatch ? 'current' : 'match') : ''}
                         onCommit={showCommit}
                         preview={!browserMode && m.id === lastConclusion?.id && thread.preview}
@@ -1588,7 +1591,8 @@ function ApprovalForm({ a, submit }: { a: Approval; submit: (choice: string, con
 }
 
 // Drawn again only when one of its own props changes: `provider` is the conversation's agent, for messages that name none.
-const MessageItem = memo(function MessageItem({ m, provider, workflow, decisions, active, answers, setAnswer, send, base, highlight, match, onCommit, preview, onPreview, drafting }: { drafting?: boolean; m: Message; provider: string; workflow?: NonNullable<Thread['workflow']> & { href: string }; decisions: Decision[]; active: boolean; answers: Record<string, Pick>; setAnswer: (id: string, a: Pick) => void; send: (next: boolean) => void; base: string; highlight: string; match: string; onCommit: (hash: string) => void; preview?: string | false | null; onPreview?: () => void }) {
+const MessageItem = memo(function MessageItem({ m, history, provider, workflow, decisions, active, answers, setAnswer, send, base, highlight, match, onCommit, preview, onPreview, drafting }: { history?: boolean; drafting?: boolean; m: Message; provider: string; workflow?: NonNullable<Thread['workflow']> & { href: string }; decisions: Decision[]; active: boolean; answers: Record<string, Pick>; setAnswer: (id: string, a: Pick) => void; send: (next: boolean) => void; base: string; highlight: string; match: string; onCommit: (hash: string) => void; preview?: string | false | null; onPreview?: () => void }) {
+  const motion = history ? '' : 'incoming'
   const [copyState, setCopyState] = useState('')
   useEffect(() => {
     if (!copyState) return
@@ -1611,7 +1615,7 @@ const MessageItem = memo(function MessageItem({ m, provider, workflow, decisions
   // The message that starts a workflow run is the workflow, not something the user typed: its instructions fold away.
   if (workflow && m.kind === 'user') {
     return (
-      <div class={`msg wf-start ${match}`} id={`msg-${m.id}`}>
+      <div class={`msg wf-start ${match} ${motion}`} id={`msg-${m.id}`}>
         <button class="wf-chip" aria-expanded={open || !!match} onClick={() => setOpen(!open)}>
           <WorkflowIcon size={15} /> <b>{workflow.name}</b>
           <span>
@@ -1634,7 +1638,7 @@ const MessageItem = memo(function MessageItem({ m, provider, workflow, decisions
   if (m.kind === 'approval') {
     const a = m.approval!
     return (
-      <div class={`msg ${match}`} id={`msg-${m.id}`}>
+      <div class={`msg ${match} ${motion}`} id={`msg-${m.id}`}>
         <div class="msg-head">
           <Avatar m={m} provider={provider} /> <b>{who}</b> <span class="muted">{formatTime(m.ts)}</span>
         </div>
@@ -1667,7 +1671,7 @@ const MessageItem = memo(function MessageItem({ m, provider, workflow, decisions
   }
 
   return (
-    <div class={`msg ${m.kind} ${m.from ? 'from-agent' : ''} ${queued ? 'queued' : ''} ${drafting ? 'drafting' : ''} ${m.lane ? 'fast-lane' : ''} ${match}`} id={`msg-${m.id}`} aria-busy={drafting || undefined}>
+    <div class={`msg ${m.kind} ${m.from ? 'from-agent' : ''} ${queued ? 'queued' : ''} ${drafting ? 'drafting' : ''} ${m.lane ? 'fast-lane' : ''} ${match} ${motion}`} id={`msg-${m.id}`} aria-busy={drafting || undefined}>
       <div class="msg-head">
         <Avatar m={m} provider={provider} />{' '}
         {m.from ? (

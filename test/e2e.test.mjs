@@ -218,6 +218,31 @@ test('only new input moves a conversation up, finishing hides it right away', as
   await page.waitForSelector(`a.card[href="${older}"]`, { state: 'detached' })
 })
 
+test('regression: opening a conversation replays old message animations', async () => {
+  await newConversation()
+  await send('violet notebook')
+  await page.waitForSelector('.msg.conclusion:has-text("Echo: violet notebook")')
+  await page.reload()
+  await page.waitForSelector('.msg.conclusion')
+  const animations = () => page.locator('.messages, .messages .msg').evaluateAll((els) =>
+    els.filter((el) => getComputedStyle(el).animationName !== 'none').length)
+  const motion = await page.evaluate(() => !matchMedia('(prefers-reduced-motion: reduce)').matches)
+  assert.equal(await animations(), 0)
+
+  await send('green pencil')
+  await page.waitForSelector('.msg.conclusion:has-text("Echo: green pencil")')
+  if (motion) assert.ok(await animations() > 1)
+  await page.keyboard.press('Control+f')
+  const find = page.locator('.find-bar input')
+  await find.fill('violet')
+  await page.waitForSelector('.msg.user mark:has-text("violet")')
+  await find.fill('pencil')
+  await page.waitForSelector('.msg.user mark:has-text("pencil")')
+  assert.deepEqual(await page.locator('.msg.user mark').allTextContents(), ['pencil'])
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('.msg.user mark', { state: 'detached' })
+})
+
 test('a new answer in an open conversation shows from its start', async () => {
   await newConversation()
   await send(`long answer\n\n${Array.from({ length: 80 }, (_, i) => `Line ${i + 1}`).join('\n\n')}`)

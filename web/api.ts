@@ -379,7 +379,16 @@ function inkOn(tint: string) {
 export const avatarStyle = (tint: string) => ({ background: tint, color: inkOn(tint) })
 
 export const formatDay = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
-export const formatTime = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+// Share the formatter for one synchronous render, then pick up any system time zone change.
+let clock: Intl.DateTimeFormat | undefined
+export function formatTime(iso: string) {
+  if (!clock) {
+    clock = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' })
+    queueMicrotask(() => { clock = undefined })
+  }
+  const date = new Date(iso)
+  return Number.isNaN(date.getTime()) ? date.toString() : clock.format(date)
+}
 // Only the time for today, the day before it otherwise.
 export const formatStamp = (iso: string) => (new Date(iso).toDateString() === new Date().toDateString() ? formatTime(iso) : `${formatDay(iso)}, ${formatTime(iso)}`)
 // What set a workflow run off. A run that was caught up says when it had been due, one after a model change the new model.
