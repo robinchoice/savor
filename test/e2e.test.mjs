@@ -129,6 +129,8 @@ async function startDaemon() {
       SAVOR_PORT: String(port),
       SAVOR_CLAUDE_BIN: path.join(ROOT, 'test/fake-claude.mjs'),
       SAVOR_CODEX_BIN: path.join(ROOT, 'test/fake-codex.mjs'),
+      SAVOR_PI_BIN: path.join(ROOT, 'test/fake-pi.mjs'),
+      SAVOR_FX_BIN: path.join(TMP, 'fx'),
       SAVOR_OPENCODE_BIN: path.join(TMP, 'opencode'),
       SAVOR_TRANSCRIBE_MODULE: path.join(ROOT, 'test/fake-transcribe.mjs'),
       SAVOR_GH_BIN: path.join(ROOT, 'test/fake-gh.mjs'),
@@ -159,6 +161,7 @@ before(async () => {
   base = `http://127.0.0.1:${port}`
   fs.mkdirSync(PROJECT)
   fs.symlinkSync(path.join(ROOT, 'test/fake-acp.mjs'), path.join(TMP, 'opencode'))
+  fs.symlinkSync(path.join(ROOT, 'test/fake-acp.mjs'), path.join(TMP, 'fx'))
   // The default speech model counts as downloaded.
   fs.mkdirSync(path.join(HOME, 'models'), { recursive: true })
   fs.writeFileSync(path.join(HOME, 'models', 'parakeet-tdt-0.6b-v3-Q8_0.gguf'), '')
@@ -426,6 +429,16 @@ test('changing provider or model selects automatic permissions on desktop and ph
       await page.locator('.ap-model').last().click()
       await until(async () => await automatic.getAttribute('aria-checked') === 'true')
     }
+    for (const name of ['Pi', 'fx']) {
+      await page.locator('.ap-agent', { hasText: name }).click()
+      const mode = page.getByRole('radiogroup', { name: 'Permissions', exact: true }).getByRole('radio')
+      assert.equal(await mode.count(), 1)
+      assert.equal(await mode.getAttribute('aria-checked'), 'true')
+      await page.locator('.agent-menu input[placeholder="Default"]').fill('fake/model')
+      await page.locator('.ap-effort button', { hasText: 'Low' }).click()
+      assert.match(await page.locator('.agent-btn').innerText(), /Low/)
+    }
+    await page.locator('.ap-agent', { hasText: 'Claude Code' }).click()
     await page.keyboard.press('Escape')
     await page.waitForSelector('.agent-menu', { state: 'detached' })
   }
@@ -1106,7 +1119,11 @@ test('the agent list reports what is installed, signed in and offered', async ()
   assert.ok(by.codex.models.some((m) => m.id === 'fake-model' && m.efforts.includes('high')))
   assert.equal(by.codex.account, 'fake@codex.test')
   assert.deepEqual(by.opencode.models.map((m) => [m.id, m.efforts]), [['fake/model', ['low', 'high']], ['fake/other', []]])
-  assert.deepEqual(Object.keys(by), ['claude', 'codex', 'opencode'])
+  assert.deepEqual(Object.keys(by), ['claude', 'codex', 'opencode', 'pi', 'fx'])
+  for (const id of ['pi', 'fx']) {
+    assert.equal(by[id].installed, true)
+    assert.deepEqual(by[id].modes.map((m) => m.id), ['ask'])
+  }
   assert.ok(by.claude.modes.find((m) => m.id === 'bypassPermissions').unsafe)
 })
 
@@ -2024,7 +2041,7 @@ test("a paired device without the terminal can't change what runs commands witho
   fs.mkdirSync(path.join(PROJECT, '.claude'), { recursive: true })
   fs.symlinkSync('.git', path.join(PROJECT, 'git-link'))
   fs.symlinkSync(TMP, path.join(PROJECT, 'outside'))
-  for (const file of ['.git/config', '.GIT/config', 'git-link/config', '.claude/settings.json', '.mcp.json', 'outside/escaped']) {
+  for (const file of ['.git/config', '.GIT/config', 'git-link/config', '.claude/settings.json', '.pi/extensions/test.js', '.fx/settings.json', '.mcp.json', 'outside/escaped']) {
     assert.equal((await put(file, device)).status, 403, file)
   }
   assert.equal(fs.readFileSync(path.join(PROJECT, '.git/config'), 'utf8'), config)
@@ -4776,4 +4793,52 @@ test('Astra streams without tools, stops and hands off once on failure or when a
   assert.ok(stats.first >= 0 && stats.duration >= 0)
   assert.doesNotMatch(fs.readFileSync(path.join(HOME, 'astra-pilot.json'), 'utf8'), /hello|project|login|waiting|limit me/)
   await api('DELETE', '/astra')
+})
+
+test('Pi and fx stream, use Savor MCP, require one-time approval and resume the selected model', async () => {
+  const device = await pairDevice('CI harness phone')
+  const project = (await api('POST', '/projects', { path: path.join(TMP, 'harnesses') })).body
+  const base = `/projects/${project.id}/threads`
+  for (const provider of ['pi', 'fx']) {
+    const agent = { provider, model: 'fake/model', reasoning: 'low' }
+    assert.equal((await api('PUT', '/agent/model', { provider, model: agent.model, apply: true }, device)).status, 400)
+    for (const permissionMode of ['full-access', 'auto']) {
+      assert.equal((await api('POST', base, { text: 'no', agent: { ...agent, permissionMode } }, device)).status, 400)
+    }
+    const thread = (await api('POST', base, { text: 'approve: this', agent }, device)).body
+    const t = `${base}/${thread.id}`
+    const read = async () => (await api('GET', t)).body
+    let m
+    await until(async () => (m = (await read()).messages.find((m) => m.approval?.status === 'pending')))
+    assert.equal((await api('GET', '/overview')).body.threads.find((r) => r.id === thread.id).approval, null)
+    const [allow, deny] = m.approval.options
+    assert.deepEqual(m.approval.options.map((o) => o.kind), ['allow', 'deny'])
+    const url = `${t}/approvals/${m.id}`
+    assert.equal((await api('POST', url, { choice: allow.id }, device)).status, 403)
+    assert.equal((await api('POST', `${t}/held`, { approval: m.id, choice: allow.id }, device)).status, 403)
+    assert.equal((await api('POST', url, { choice: deny.id }, device)).status, 200)
+    await until(async () => !(await read()).busy)
+    assert.equal((await read()).messages.at(-1).text, provider === 'pi' ? 'Pi denied' : 'ACP permission: reject_once')
+    await api('POST', `${t}/messages`, { text: 'approve: again' }, device)
+    await until(async () => (m = (await read()).messages.find((m) => m.approval?.status === 'pending')))
+    assert.equal((await api('POST', `${t}/approvals/${m.id}`, { choice: allow.id })).status, 200)
+    await until(async () => !(await read()).busy)
+    assert.equal((await read()).messages.at(-1).text, provider === 'pi' ? 'Pi allowed' : 'ACP permission: allow_once')
+    await api('PATCH', t, { agent: { reasoning: 'high' } }, device)
+    await api('POST', `${t}/messages`, { text: 'wait' }, device)
+    await until(async () => (await read()).drafts.some((d) => d.text === (provider === 'pi' ? 'Pi draft' : 'fx draft')))
+    assert.ok(agentRuns().some((r) => r.agent === provider && r.resumed === (provider === 'pi' ? 'fake-pi' : 'fake-acp-session')))
+    await api('POST', `${t}/stop`)
+    await until(async () => !(await read()).busy)
+    assert.deepEqual((await read()).drafts, [])
+    await api('PATCH', t, { agent: { model: 'unsupported' } }, device)
+    await api('POST', `${t}/messages`, { text: 'fail' }, device)
+    await until(async () => !(await read()).busy)
+    assert.match((await read()).thread.error, /model/i)
+    await api('PATCH', t, { agent: { model: 'fake/unsafe' } }, device)
+    await api('POST', `${t}/messages`, { text: 'reject unsafe session' }, device)
+    await until(async () => !(await read()).busy)
+    assert.match((await read()).thread.error, /approvals|permissions/)
+  }
+  await api('DELETE', `/projects/${project.id}`)
 })

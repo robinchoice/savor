@@ -251,6 +251,10 @@ route('PUT', '/agent/model', (_, b, ctx) => {
   const choice = { provider: provider as store.Provider, model }
   const select = (current: store.AgentConfig) => {
     const mode = current.permissionMode
+    if (provider === 'pi' || provider === 'fx') {
+      if (['plan', 'read-only', 'dontAsk'].includes(mode)) throw new BadRequest('This agent cannot preserve read-only permissions across conversations.')
+      return agentFrom(ctx, current, choice)
+    }
     if (provider === current.provider && (ctx.auth.origin === 'local' || !isUnsafe(provider, mode)))
       return agentFrom(ctx, current, choice)
     let permissionMode = STATIC[choice.provider].defaultMode
@@ -268,6 +272,7 @@ route('PUT', '/agent/model', (_, b, ctx) => {
     emit({ type: 'health' })
     return s.agent
   }
+  if (provider === 'pi' || provider === 'fx') throw new BadRequest('This agent cannot preserve read-only permissions across conversations.')
   if (current.provider !== provider || current.model !== model) throw new BadRequest('The default model changed. Check the selection and try again.')
   const projects = store.listProjects()
   let conversations = 0
@@ -724,12 +729,13 @@ route('POST', '/projects/:pid/threads/:tid/stop', (params) => {
   agents.stopAgent(project(params), params.tid)
   return {}
 })
-route('POST', '/projects/:pid/threads/:tid/approvals/:mid', (params, b) => {
+route('POST', '/projects/:pid/threads/:tid/approvals/:mid', (params, b, ctx) => {
   const p = project(params)
   const approval = store.readMessages(p, params.tid).find((m) => m.id === params.mid)?.approval
   if (!approval || approval.status !== 'pending') throw new store.NotFound(`approval ${params.mid}`)
   const option = approval.options.find((o) => o.id === b.choice)
   if (!option) throw new BadRequest('Choose one of the offered options.')
+  if (approval.requiresTerminal && option.kind === 'allow') terminalAllowed(ctx)
   let content
   try {
     if (approval.fields && option.kind === 'allow') content = formContent(approval.fields, b.content)
@@ -756,6 +762,7 @@ route('POST', '/projects/:pid/threads/:tid/held', (params, b, ctx) => {
   if (typeof b.approval === 'string') {
     const approval = store.readMessages(p, tid).find((m) => m.id === b.approval)?.approval
     if (!approval || approval.status !== 'pending' || approval.fields) throw new BadRequest('This approval is no longer open.')
+    if (approval.requiresTerminal) throw new Forbidden('Review this action in the conversation.')
     if (!approval.options.some((o) => o.id === b.choice)) throw new BadRequest('Choose one of the offered options.')
     apply = () => agents.resolveApproval(p, tid, b.approval, b.choice)
   } else {
@@ -1165,7 +1172,7 @@ route('GET', '/workflows/buttons', () =>
 function asks(p: store.Project, t: store.Thread) {
   const pending = store.readMessages(p, t.id).filter((m) => m.approval?.status === 'pending').at(-1)
   // A form is filled in in the conversation.
-  return { approval: pending && !pending.approval!.fields ? { messageId: pending.id, options: pending.approval!.options } : null, decisions: store.listDecisions(p, t.id).filter((d) => !d.resolved) }
+  return { approval: pending && !pending.approval!.fields && !pending.approval!.requiresTerminal ? { messageId: pending.id, options: pending.approval!.options } : null, decisions: store.listDecisions(p, t.id).filter((d) => !d.resolved) }
 }
 
 // Every project's conversations and workflows in one list, each with the project it belongs to.

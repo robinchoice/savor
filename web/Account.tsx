@@ -287,7 +287,9 @@ function Agents({ cloud, local }: { cloud: boolean; local: boolean }) {
               </span>
               <AgentButton agent={agent} info={info} open={menu} toggle={() => setMenu(!menu)} />
             </div>
-            <button class="ghost" disabled={saving} onClick={() => setAgent(agent, true)}>{t('Apply model to all projects and open conversations')}</button>
+            {agent.provider !== 'pi' && agent.provider !== 'fx' && (
+              <button class="ghost" disabled={saving} onClick={() => setAgent(agent, true)}>{t('Apply model to all projects and open conversations')}</button>
+            )}
             {result && <small role="status">{result}</small>}
             {local && <ModeCards agent={agent} info={info} onPick={(permissionMode) => setAgent({ ...agent, permissionMode })} />}
           </>
@@ -307,7 +309,7 @@ function Agents({ cloud, local }: { cloud: boolean; local: boolean }) {
 // The agents every conversation goes on with when one reaches its usage limit, from the top, each with its own
 // model, effort and permissions. Changes apply right away.
 function FallbackList() {
-  const agents = useAgents()
+  const agents = useAgents()?.filter((a) => a.id !== 'pi' && a.id !== 'fx')
   const [fallback, reload] = useApi<Fallback>('/fallback', (e) => e.type === 'settings')
   const [menu, setMenu] = useState<number | null>(null)
   const [error, setError] = useState('')

@@ -2,7 +2,7 @@
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "workspaces": {
     ".": {
-      "entry": ["demo/start.mjs", "scripts/*.mjs", "mobile/*.mjs", "site/{main,dock}.js", "test/*.mjs"],
+      "entry": ["demo/start.mjs", "server/pi-extension.mjs", "scripts/*.mjs", "mobile/*.mjs", "site/{main,dock}.js", "test/*.mjs"],
       "project": ["**/*.{ts,tsx,js,mjs,cjs}", "!mobile/{ios,android}/**"]
     },
     "desktop": {

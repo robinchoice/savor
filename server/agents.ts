@@ -9,6 +9,7 @@ import { appUrl } from './config.js'
 import { Activity, PlanTracker, configKey, forkOf, sessionIdOf, STOPPED, type Answer, type ApprovalRequest, type DraftKind, type Host, type Session, type TurnInput } from './session.js'
 import { ClaudeSession, claudeAside, creditEnv, idleCompaction } from './claude.js'
 import { CodexSession, codexAside } from './codex.js'
+import { PiSession } from './pi.js'
 import { AcpSession, acpAside } from './acp.js'
 import * as push from './push.js'
 import * as git from './git.js'
@@ -506,7 +507,7 @@ function endTurn(p: Project, tid: string, result: { text?: string; error?: strin
 
 // The agents whose forgotten conclusion Savor asks for: after a turn they start no other by themselves, except Codex
 // once a subagent it left running reports back. Claude Code does, when its background work ends (runsBackground).
-const NUDGED: Provider[] = ['opencode', 'codex']
+const NUDGED: Provider[] = ['opencode', 'codex', 'pi', 'fx']
 const NUDGE = `You acknowledged the input below and ended your turn without send_conclusion_message, so the user has not seen a result yet. If the work is done, send the conclusion now with what you did, and any questions. If it is not done, finish it first. This is still the same request: do not acknowledge it again.\n\n`
 
 // ---- prompts ----
@@ -572,6 +573,7 @@ function sessionFor(p: Project, thread: Thread): Session {
   const session =
     provider === 'claude' ? new ClaudeSession(host, thread)
     : provider === 'codex' ? new CodexSession(host, thread)
+    : provider === 'pi' ? new PiSession(host, thread)
     : new AcpSession(host, thread)
   holder.session = session
   sessions.set(tid, { session, agent: thread.agent })
@@ -587,6 +589,7 @@ export function aside(p: Project, thread: Thread, question: string) {
   const prompt = `The user asks a quick side question while you work on this conversation. Answer it briefly from what you already know. Don't use tools; this answer does not become part of the conversation.\n\nQuestion: ${question}`
   if (provider === 'claude') return claudeAside(cwd, sid, model, prompt)
   if (provider === 'codex') return codexAside(cwd, sid, model, prompt)
+  if (provider === 'pi' || provider === 'fx') throw new Error('This agent does not support side questions.')
   return acpAside(cwd, sid, model, prompt)
 }
 

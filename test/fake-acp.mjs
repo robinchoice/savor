@@ -19,7 +19,12 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 
 const args = process.argv.slice(2)
-const log = (entry) => process.env.FAKE_AGENT_LOG && fs.appendFileSync(process.env.FAKE_AGENT_LOG, JSON.stringify({ agent: 'opencode', ...entry }) + '\n')
+const fx = process.argv[1].endsWith('/fx')
+if (fx && args[0] === '--help') {
+  console.log('fx acp')
+  process.exit(0)
+}
+const log = (entry) => process.env.FAKE_AGENT_LOG && fs.appendFileSync(process.env.FAKE_AGENT_LOG, JSON.stringify({ agent: fx ? 'fx' : 'opencode', ...entry }) + '\n')
 if (args[0] === '--version' || args[0] === 'models') log({ probe: args[0] })
 if (args[0] === '--version') {
   console.log('9.9.9')
@@ -59,6 +64,7 @@ async function conclude(text, tool = 'send_conclusion_message') {
 const sessionId = 'fake-acp-session'
 let cancelled = false
 let model = ''
+const configOptions = [{ id: 'mode', currentValue: args.includes('--ask') ? 'ask' : 'full-access' }, { id: 'model', currentValue: 'default' }, { id: 'effort', currentValue: 'medium' }]
 
 async function prompt(params, reply) {
   cancelled = false
@@ -76,6 +82,10 @@ async function prompt(params, reply) {
   notify('session/update', { sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'call1', status: 'completed' } })
   notify('session/update', { sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'call3', title: 'ls -la', kind: 'execute', rawInput: { command: 'ls -la' } } })
   notify('session/update', { sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'call3', status: 'completed' } })
+  if (fx && input === 'wait') {
+    notify('session/update', { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'fx draft' } } })
+    return
+  }
   let answer
   if (input.startsWith('stuck:') && /^(fake|free)\//.test(model)) {
     return void process.stderr.write(`timestamp=${new Date().toISOString()} level=ERROR run=1 message="stream error" providerID=fake modelID=${model} session.id=${params.sessionId} small=false agent=build mode=primary error.error="AI_APICallError: Free usage limit reached. Subscribe to OpenCode Go to keep going: https://opencode.ai/go"\n`)
@@ -101,6 +111,7 @@ async function prompt(params, reply) {
       toolCall: { toolCallId: 'call2', title: 'Run rm -rf build', kind: 'execute', status: 'pending', rawInput: { command: 'rm -rf build' } },
       options: [
         { optionId: 'allow_once', name: 'Allow once', kind: 'allow_once' },
+        ...(fx ? [{ optionId: 'always', name: 'Always', kind: 'allow_always' }] : []),
         { optionId: 'reject_once', name: 'Reject', kind: 'reject_once' },
       ],
     })
@@ -146,9 +157,22 @@ rl.on('line', (line) => {
   const msg = JSON.parse(line)
   if (msg.id !== undefined && waiting.has(msg.id)) return waiting.get(msg.id)(msg.result)
   const reply = (result) => out({ jsonrpc: '2.0', id: msg.id, result })
+  if (fx && ['session/new', 'session/load'].includes(msg.method)) {
+    if (msg.method === 'session/new' && (msg.params.systemPrompt.mode !== 'append' || !msg.params.systemPrompt.content[0].text.includes('inside Savor'))) process.exit(2)
+    if (msg.method === 'session/load') log({ resumed: msg.params.sessionId })
+    mcp = msg.params.mcpServers.find((s) => s.name === 'savor')
+    return reply({ sessionId, configOptions })
+  }
   switch (msg.method) {
+    case 'session/set_config_option': {
+      const { configId, value } = msg.params
+      if (value === 'fake/unsafe') configOptions[0].currentValue = 'full-access'
+      if (value !== 'unsupported') configOptions.find((o) => o.id === configId).currentValue = value
+      log({ configId, value })
+      return reply({ configOptions })
+    }
     case 'initialize':
-      return reply({ protocolVersion: 1, agentCapabilities: { loadSession: true, promptCapabilities: { image: true }, sessionCapabilities: { fork: {} } }, authMethods: [] })
+      return reply({ protocolVersion: 1, agentInfo: { name: fx ? 'fx' : 'opencode' }, agentCapabilities: { loadSession: true, mcpCapabilities: { http: true }, promptCapabilities: { image: true }, sessionCapabilities: { fork: {}, systemPrompt: {} } }, authMethods: [] })
     case 'session/new':
       mcp = msg.params.mcpServers.find((s) => s.name === 'savor')
       reply({ sessionId, modes: { currentModeId: 'build', availableModes: [{ id: 'build', name: 'Build' }, { id: 'plan', name: 'Plan' }] } })

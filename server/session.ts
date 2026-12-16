@@ -47,7 +47,7 @@ export function systemPrompt(p: Project, thread: Thread) {
 // reads a slash command at the very start of an input.
 export interface TurnInput { context: string; input: string; images: string[] }
 export interface Answer { selected: number | null; answer: string | null }
-export interface ApprovalRequest { title: string; detail: string; url?: string; fields?: FormField[]; options: ApprovalOption[] }
+export interface ApprovalRequest { title: string; detail: string; requiresTerminal?: boolean; url?: string; fields?: FormField[]; options: ApprovalOption[] }
 
 export interface Host {
   p: Project
@@ -111,6 +111,7 @@ export const sessionIdOf = (thread: Thread, provider: Provider) => thread.agentS
 // conversation cannot have moved on.
 export function forkOf(p: Project, thread: Thread, provider: Provider) {
   const fork = thread.fork
+  if (provider === 'pi' || provider === 'fx') return undefined
   if (!fork?.sessionId || fork.provider !== provider || sessionIdOf(thread, provider)) return undefined
   const now = store.readMessages(p, thread.parentId!).length
   return now === 0 || now === fork.messages ? fork.sessionId : undefined

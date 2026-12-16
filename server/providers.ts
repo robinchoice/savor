@@ -90,6 +90,16 @@ export const STATIC: Record<Provider, Static> = {
     ultracode: false,
     signIn: 'opencode auth login',
   },
+  pi: {
+    id: 'pi', name: 'Pi', models: [], efforts: ['low', 'medium', 'high'], defaultEffort: '',
+    modes: [{ id: 'ask', label: 'Ask for approval', detail: 'Ask before each local tool call.' }],
+    defaultMode: 'ask', fast: false, ultracode: false, signIn: 'pi /login',
+  },
+  fx: {
+    id: 'fx', name: 'fx', models: [], efforts: ['low', 'medium', 'high'], defaultEffort: '',
+    modes: [{ id: 'ask', label: 'Ask for approval', detail: 'Ask before actions that fx has not already authorized.' }],
+    defaultMode: 'ask', fast: false, ultracode: false, signIn: 'fx login',
+  },
 }
 
 export const isUnsafe = (provider: string, mode: string) => !!STATIC[provider as Provider]?.modes.find((m) => m.id === mode)?.unsafe
@@ -131,7 +141,16 @@ const version = (out: string) => out.match(/\d+\.\d+\.\d+[\w.-]*/)?.[0] ?? null
 
 type Probe = Pick<ProviderInfo, 'installed' | 'version' | 'signedIn' | 'account'> & { models?: ModelInfo[] }
 
+export async function probeOptional(id: 'pi' | 'fx'): Promise<Probe> {
+  const help = await run(BIN[id], id === 'pi' ? ['--offline', '--no-approve', '--no-extensions', '--help'] : ['--help'])
+  const installed = help.ok && (id === 'pi' ? ['--mode', 'rpc', '--no-approve', '--no-extensions', '--no-mcp'].every((flag) => help.out.includes(flag)) : /\bacp\b/i.test(help.out))
+  const v = installed ? await run(BIN[id], ['--version']) : null
+  return { installed, version: v && version(v.out), signedIn: null, account: null }
+}
+
 const probes: Record<Provider, () => Promise<Probe>> = {
+  pi: () => probeOptional('pi'),
+  fx: () => probeOptional('fx'),
   async claude() {
     const v = await run(BIN.claude, ['--version'])
     if (v.missing) return { installed: false, version: null, signedIn: null, account: null }

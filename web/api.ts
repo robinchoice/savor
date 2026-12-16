@@ -159,7 +159,7 @@ export interface AgentConfig { provider: string; model: string; reasoning: strin
 interface Question { title: string; body: string; options: string[]; recommended?: number }
 export interface ApprovalOption { id: string; label: string; kind: 'allow' | 'deny' }
 interface FormField { name: string; label: string; description?: string; type: 'string' | 'number' | 'integer' | 'boolean' | 'enum'; required: boolean; format?: string; options?: { value: string; label: string }[]; default?: string | number | boolean; min?: number; max?: number }
-export interface Approval { title: string; detail: string; url?: string; fields?: FormField[]; options: ApprovalOption[]; status: 'pending' | 'resolved'; choice?: string; expired?: boolean }
+export interface Approval { title: string; detail: string; requiresTerminal?: boolean; url?: string; fields?: FormField[]; options: ApprovalOption[]; status: 'pending' | 'resolved'; choice?: string; expired?: boolean }
 export interface Message {
   id: string
   ts: string
@@ -333,7 +333,7 @@ export const desktop = (
   }
 ).savorDesktop
 
-export const PROVIDER_NAMES: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode' }
+export const PROVIDER_NAMES: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', pi: 'Pi', fx: 'fx' }
 
 // Installed agents, their models and modes: shared by every picker and fetched again after a minute, so
 // an agent installed or signed in since shows up with its models the next time a picker opens.

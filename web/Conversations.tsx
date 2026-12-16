@@ -1594,6 +1594,7 @@ function ApprovalForm({ a, submit }: { a: Approval; submit: (choice: string, con
 // Drawn again only when one of its own props changes: `provider` is the conversation's agent, for messages that name none.
 const MessageItem = memo(function MessageItem({ m, history, provider, workflow, decisions, active, answers, setAnswer, send, base, highlight, match, onCommit, preview, onPreview, drafting }: { history?: boolean; drafting?: boolean; m: Message; provider: string; workflow?: NonNullable<Thread['workflow']> & { href: string }; decisions: Decision[]; active: boolean; answers: Record<string, Pick>; setAnswer: (id: string, a: Pick) => void; send: (next: boolean) => void; base: string; highlight: string; match: string; onCommit: (hash: string) => void; preview?: string | false | null; onPreview?: () => void }) {
   const motion = history ? '' : 'incoming'
+  const [approvalError, setApprovalError] = useState('')
   const [copyState, setCopyState] = useState('')
   useEffect(() => {
     if (!copyState) return
@@ -1647,7 +1648,8 @@ const MessageItem = memo(function MessageItem({ m, history, provider, workflow, 
           <div class="approval-title">
             <ShieldQuestion size={16} /> {a.title ?? t('Permission request')}
           </div>
-          {a.detail && <pre>{a.detail.slice(0, 1500)}</pre>}
+          {a.detail && <pre>{a.requiresTerminal ? a.detail : a.detail.slice(0, 1500)}</pre>}
+          {a.status === 'pending' && approvalError && <p class="error-text">{approvalError}</p>}
           {a.url && (
             <a class="approval-link" href={a.url} target="_blank" rel="noreferrer">
               {a.url}
@@ -1658,8 +1660,8 @@ const MessageItem = memo(function MessageItem({ m, history, provider, workflow, 
           ) : a.status === 'pending' && a.options?.length ? (
             <div class="row">
               {a.options.map((o) => (
-                <button key={o.id} class={o.kind === 'allow' ? 'primary' : 'ghost'} onClick={() => api('POST', `${base}/approvals/${m.id}`, { choice: o.id })}>
-                  {o.label}
+                <button key={o.id} class={o.kind === 'allow' ? 'primary' : 'ghost'} onClick={() => api('POST', `${base}/approvals/${m.id}`, { choice: o.id }).catch((e) => setApprovalError(t(e.message)))}>
+                  {t(o.label)}
                 </button>
               ))}
             </div>

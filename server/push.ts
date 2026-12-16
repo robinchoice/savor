@@ -101,7 +101,7 @@ function ask(p: store.Project, tid: string) {
   const approval = store.readMessages(p, tid).filter((m) => m.approval?.status === 'pending').at(-1)
   if (approval) {
     const a = approval.approval!
-    return a.fields ? null : { title: cut(a.title), options: a.options.map((o) => ({ id: o.id, label: cut(o.label) })), recommended: 0, approval: approval.id }
+    return a.fields || a.requiresTerminal ? null : { title: cut(a.title), options: a.options.map((o) => ({ id: o.id, label: cut(o.label) })), recommended: 0, approval: approval.id }
   }
   const open = store.listDecisions(p, tid).filter((d) => !d.resolved)
   const d = open.length === 1 && open[0].options.length ? open[0] : null

@@ -1,4 +1,4 @@
-// OpenCode over the Agent Client Protocol: one agent process per
+// OpenCode and fx over the Agent Client Protocol: one agent process per
 // conversation, prompts via session/prompt, progress via session/update, approvals via
 // session/request_permission.
 import { execFile, spawn } from 'node:child_process'
@@ -13,6 +13,8 @@ import { configKey, forkOf, rememberSession, sessionIdOf, STOPPED, summarize, sy
 import type { SkillInfo } from './providers.js'
 
 const MIME: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' }
+
+export const imageBlock = (file: string) => ({ type: 'image', data: fs.readFileSync(file).toString('base64'), mimeType: MIME[path.extname(file).slice(1).toLowerCase()] ?? 'image/png' })
 
 // OpenCode's ACP adapter drops its session todo list: it never emits the plan sessionUpdate
 // (https://github.com/anomalyco/opencode/issues/40745), and a todowrite call arrives only as a raw tool call.
@@ -85,25 +87,31 @@ export class AcpSession implements Session {
   // Fails the running prompt when OpenCode logs that the model's API stopped it at a usage limit.
   private stuck: (error: string) => void = () => {}
   // OpenCode's file with Savor's protocol for its system prompt, while its process runs.
-  private readonly instructions: string
+  private readonly instructions?: string
+  private readonly fx: boolean
 
   constructor(private host: Host, private thread: Thread) {
-    this.reviewer = thread.agent.permissionMode === 'auto'
+    this.fx = thread.agent.provider === 'fx'
+    this.reviewer = !this.fx && thread.agent.permissionMode === 'auto'
     const { p } = host
     this.config = configKey(thread.agent)
-    // One per process: the next process of the conversation may start before this one has ended.
-    this.instructions = path.join(store.HOME, 'prompts', `${thread.id}-${Date.now()}.md`)
-    fs.mkdirSync(path.dirname(this.instructions), { recursive: true })
-    fs.writeFileSync(this.instructions, systemPrompt(p, thread))
-    const cmd = acpCommand(p.id, thread.id, thread.agent.permissionMode, this.instructions)
+    let cmd
+    if (this.fx) {
+      cmd = { bin: BIN.fx, args: ['--no-additional-dirs', 'acp', '--ask', '--no-ultrafast'], env: {} }
+    } else {
+      this.instructions = path.join(store.HOME, 'prompts', `${thread.id}-${Date.now()}.md`)
+      fs.mkdirSync(path.dirname(this.instructions), { recursive: true })
+      fs.writeFileSync(this.instructions, systemPrompt(p, thread))
+      cmd = acpCommand(p.id, thread.id, thread.agent.permissionMode, this.instructions)
+    }
     const child = spawn(...command(cmd.bin, cmd.args), { cwd: host.cwd, env: { ...process.env, ...cmd.env }, stdio: ['pipe', 'pipe', 'pipe'] })
     this.rpc = new Rpc(child, { notification: (m, params) => this.onNotification(m, params), request: (m, params) => this.onRequest(m, params) })
-    readline.createInterface({ input: child.stderr! }).on('line', (l) => {
+    if (!this.fx) readline.createInterface({ input: child.stderr! }).on('line', (l) => {
       const error = stuckOn(l, this.sessionId)
       if (error) this.stuck(error)
     })
     this.rpc.exited.then(({ code, signal }) => {
-      fs.rmSync(this.instructions, { force: true })
+      if (this.instructions) fs.rmSync(this.instructions, { force: true })
       host.closed(this.stopping || signal === 'SIGTERM' ? STOPPED : `${cmd.bin} exited with ${code}: ${this.rpc.stderrTail}`)
     })
     this.ready = this.init()
@@ -122,6 +130,29 @@ export class AcpSession implements Session {
     })
     const mcpServers = [{ type: 'http', name: 'savor', url: mcpUrl(p.id, tid), headers: [{ name: 'Authorization', value: `Bearer ${store.state().mcpToken}` }] }]
     const sid = sessionIdOf(store.getThread(p, tid), a.provider)
+    if (this.fx) {
+      if (a.permissionMode !== 'ask' || init.agentInfo?.name !== 'fx' || !init.agentCapabilities?.mcpCapabilities?.http ||
+          !init.agentCapabilities.loadSession || !init.agentCapabilities.sessionCapabilities?.systemPrompt)
+        throw new Error('fx requires ACP with HTTP MCP, session loading and approval prompts.')
+      this.loading = true
+      const params = { cwd: this.host.cwd, mcpServers }
+      const session = sid ? await ask('session/load', { ...params, sessionId: sid })
+        : await ask('session/new', { ...params, systemPrompt: { mode: 'append', content: [{ type: 'text', text: systemPrompt(p, this.thread) }] } })
+      this.sessionId = sid || session.sessionId
+      let options = session.configOptions
+      const value = (id: string) => options?.find((o: any) => o.id === id)?.currentValue
+      if (!this.sessionId || value('mode') !== 'ask') throw new Error('fx did not confirm approval mode.')
+      for (const [configId, requested] of [['model', a.model], ['effort', a.reasoning]]) {
+        if (requested && value(configId) !== requested)
+          options = (await ask('session/set_config_option', { sessionId: this.sessionId, configId, value: requested })).configOptions
+      }
+      if (value('mode') !== 'ask' || (a.model && value('model') !== a.model) || (a.reasoning && value('effort') !== a.reasoning))
+        throw new Error('fx did not confirm the requested permissions, model or effort.')
+      this.loading = false
+      rememberSession(p, tid, 'fx', this.sessionId)
+      if (value('model')) this.host.model(value('model'))
+      return
+    }
     const fork = forkOf(p, store.getThread(p, tid), a.provider)
     // A hung agent keeps the conversation's session for the next start instead of losing it to a new one.
     const unlessHung = (e: Error) => {
@@ -150,18 +181,23 @@ export class AcpSession implements Session {
 
   start({ context, input, images }: TurnInput) {
     this.text = ''
-    const images64 = images.map((file) => ({ type: 'image', data: fs.readFileSync(file).toString('base64'), mimeType: MIME[path.extname(file).slice(1).toLowerCase()] ?? 'image/png' }))
+    const images64 = images.map(imageBlock)
     this.ready
       .then(() => {
-        const text = input.startsWith('/') ? input : REMINDER + context + input
+        if (this.fx && this.stopping) return
+        const text = !this.fx && input.startsWith('/') ? input : REMINDER + context + input
         const stuck = new Promise<never>((_, reject) => (this.stuck = (error) => (this.interrupt(), reject(new Error(error)))))
         return Promise.race([this.rpc.request('session/prompt', { sessionId: this.sessionId, prompt: [{ type: 'text', text }, ...images64] }), stuck])
       })
       .finally(() => ((this.stuck = () => {}), this.reviews.forEach((done) => done())))
-      .then((r) => this.host.ended(r.stopReason === 'refusal' ? { error: 'The agent refused this request.' } : { text: r.stopReason === 'cancelled' ? '' : this.text }))
+      .then((r) => {
+        if (this.fx && this.stopping) return
+        this.host.ended(r.stopReason === 'refusal' ? { error: 'The agent refused this request.' } : { text: r.stopReason === 'cancelled' ? '' : this.text })
+      })
       .catch((e: Error) => {
         if (e instanceof RpcError && e.code === -32000 && /auth/i.test(e.message)) return this.host.ended({ error: `${e.message} Sign in with the agent's CLI first.` })
         const error = e instanceof RpcError && typeof e.data === 'string' ? `${e.message}: ${e.data}` : e.message
+        if (this.fx) return this.host.ended({ error })
         // OpenCode does not tell when a usage limit resets.
         this.host.ended({ error, resetsAt: OPENCODE_LIMIT.test(error) ? Date.now() + GUESS_MS : null })
       })
@@ -169,6 +205,7 @@ export class AcpSession implements Session {
 
   interrupt() {
     if (this.sessionId) this.rpc.notify('session/cancel', { sessionId: this.sessionId })
+    if (this.fx) this.kill()
   }
 
   end() {
@@ -188,6 +225,7 @@ export class AcpSession implements Session {
     const kind = u.sessionUpdate
     if (kind === 'agent_message_chunk') {
       if (u.content?.type === 'text') this.text += u.content.text
+      if (this.fx && this.text) this.host.draft({ kind: 'conclusion', text: this.text, final: true })
       this.thinking = false
     } else if (kind === 'agent_thought_chunk') {
       if (!this.thinking) activity.instant('thinking', 'Thinking')
@@ -228,10 +266,18 @@ export class AcpSession implements Session {
 
   private async onRequest(method: string, params: any): Promise<unknown> {
     if (method === 'session/request_permission') {
-      const options = (params.options ?? []).map((o: any) => ({ id: o.optionId, label: o.name, kind: String(o.kind).startsWith('allow') ? 'allow' : 'deny' }))
+      if (this.fx && (this.loading || !this.sessionId || params.sessionId !== this.sessionId || this.stopping)) return { outcome: { outcome: 'cancelled' } }
+      const offered = params.options ?? []
+      const choices = this.fx ? offered.filter((o: any) => ['allow_once', 'reject_once'].includes(o.kind)) : offered
+      const options = choices.map((o: any) => ({ id: o.optionId, label: o.name, kind: String(o.kind).startsWith('allow') ? 'allow' : 'deny' }))
+      if (this.fx && !options.some((o: any) => o.kind === 'deny')) return { outcome: { outcome: 'cancelled' } }
       const call = params.toolCall ?? {}
       if (this.reviewer && (await this.reviewed(call.toolCallId))) return { outcome: { outcome: 'cancelled' } }
-      const choice = await this.host.approve({ title: call.title ?? 'Allow this action?', detail: summarize(call.rawInput ?? call.content ?? ''), options })
+      const input = call.rawInput ?? call.content ?? ''
+      const choice = await this.host.approve({
+        title: call.title ?? 'Allow this action?', detail: this.fx ? JSON.stringify(input, null, 2) : summarize(input), requiresTerminal: this.fx, options,
+      })
+      if (this.fx && (this.stopping || !options.some((o: any) => o.id === choice))) return { outcome: { outcome: 'cancelled' } }
       return { outcome: { outcome: 'selected', optionId: choice } }
     }
     throw new RpcError(`Savor does not provide ${method}.`, -32601)

@@ -71,7 +71,7 @@ export function internal(p: Project, rel: string) {
 // What Savor's own git calls and the agents load and act on without asking: git's config and hooks
 // (core.fsmonitor runs on every git status), the agents' project settings with their hooks, allowed
 // commands, MCP servers and plugins.
-const RUNS = new Set(['.git', '.claude', '.codex', '.gemini', '.grok', '.opencode', '.mcp.json', 'opencode.json', 'opencode.jsonc'])
+const RUNS = new Set(['.git', '.claude', '.codex', '.gemini', '.grok', '.opencode', '.pi', '.fx', '.mcp.json', 'opencode.json', 'opencode.jsonc'])
 
 export const outside = (real: string | null) => real === null || real === '..' || real.startsWith('..' + path.sep) || path.isAbsolute(real)
 
