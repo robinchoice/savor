@@ -644,7 +644,8 @@ function StartAnywhere({ projects, initial, autoFocus, importText }: { projects:
     dispatchEvent(new HashChangeEvent('hashchange'))
   }
   const send = async (text: string, attachments: Attachment[], opts?: { fast: true; astra?: boolean }) => {
-    const t = await api<Thread>('POST', `/projects/${project.id}/threads`, { text, attachments, agent: agent ?? project.agent, inbox: automatic, ...opts })
+    const autoQuick = !opts && !agent && !imported && importText === undefined
+    const t = await api<Thread>('POST', `/projects/${project.id}/threads`, { text, attachments, agent: agent ?? project.agent, inbox: automatic, autoQuick, ...opts })
     go(`/all/inbox/${project.id}/${t.id}`)
   }
   const choose = (pid: string) => {

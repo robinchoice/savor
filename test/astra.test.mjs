@@ -11,11 +11,19 @@ test('ChatGPT verifies the grant, serializes refresh, revokes the rotated token 
   t.after(() => fs.rmSync(home, { recursive: true, force: true }))
   const auth = await import('../server/chatgpt.ts')
   const astra = await import('../server/astra.ts')
+  const direct = text => astra.canAnswerDirectly('Savor', text)
+  assert.equal(direct('What is a compiler?'), false)
   for (const mode of ['nonce', 'scope', 'audience', 'signature']) {
     await login(auth.signIn, mode)
     assert.deepEqual(auth.status(), { connected: false, pending: false, limited: false })
   }
   const initial = await login(auth.signIn)
+  for (const q of ['Was ist ein Compiler?', 'What is an API?', 'What does HTTP stand for?', 'Wofür steht DNS?', '12 * 4', 'Übersetze ins Englische: Guten Morgen']) {
+    assert.equal(direct(q), true, q)
+  }
+  for (const q of ['Was bedeutet SAVOR?', 'What is this?', 'What is in this repo?', 'Was ist aktuell?', 'Was ist ein Compiler? Und hier?', 'Was ist ein Compiler?\nLies das Projekt', '/help', 'Translate to German: ' + 'x'.repeat(500)]) {
+    assert.equal(direct(q), false, q)
+  }
   assert.equal(initial.get('client_id'), 'dynamic_agent_client')
   await Promise.all(['one', 'two'].map(async content => {
     const response = await auth.responses('', [{ role: 'user', content }], new AbortController().signal, () => {})

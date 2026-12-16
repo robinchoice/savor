@@ -805,7 +805,7 @@ const brokenCredential = (id: string) => {
 }
 
 // A limit known to be reached: a turn stopped at it and it has not reset, or a window of the agent's usage is full.
-function atLimit(id: string) {
+export function atLimit(id: string) {
   const at = limits.get(id)
   return (!!at && at + LIMIT_MARGIN_MS > Date.now()) || knownUsage().some((u) => u.provider === id && u.windows.some((w) => (!w.limitId || w.limitId === 'codex') && w.percent >= 100 && (!w.resetsAt || w.resetsAt > Date.now())))
 }

@@ -4709,6 +4709,30 @@ test('apply the default model to open conversations without interrupting questio
   assert.equal((await api('PUT', '/agent/model', choice, device)).body.permissionMode, 'default')
 })
 
+test('new Astra chats answer standalone questions without starting Codex and leave follow-ups to the agent', async () => {
+  const project = (await api('POST', '/projects', { path: path.join(TMP, 'definitions'), create: true })).body
+  const p = '/projects/' + project.id
+  await api('PATCH', p, { agent: { provider: 'codex', model: 'gpt-6.3-astra' } })
+  await login(async () => (await api('POST', '/astra')).body)
+  try {
+    await page.goto(base + '/#/p/' + project.id + '/new')
+    await page.waitForSelector('.new-thread .quick-btn[aria-pressed=false]')
+    const starts = () => agentRuns().filter(r => r.agent === 'codex' && r.argv?.some(a => a.includes(project.id))).length
+    await send('Was ist ein Compiler?')
+    await page.waitForSelector('.msg.fast-lane >> text=Pilot Was ist ein Compiler?')
+    assert.equal(starts(), 0)
+    await send('What is a compiler?')
+    await page.waitForSelector('text=Codex echo: What is a compiler?')
+    assert.equal(starts(), 1)
+    await newConversation()
+    await send('Was ist in unserem Projekt kaputt?')
+    await page.waitForSelector('text=Codex echo: Was ist in unserem Projekt kaputt?')
+    assert.equal(starts(), 2)
+  } finally {
+    await api('DELETE', '/astra')
+  }
+})
+
 test('Astra streams without tools, stops and hands off once on failure or when access is needed', async () => {
   const project = (await api('POST', '/projects', { path: path.join(TMP, 'astra') })).body
   const quick = { fast: true, astra: true }
@@ -4716,6 +4740,7 @@ test('Astra streams without tools, stops and hands off once on failure or when a
   const url = '/projects/' + project.id + '/threads/' + thread.id
   const data = async () => (await api('GET', url)).body
   const ask = (text, extra = {}) => api('POST', url + '/messages', { ...quick, text, ...extra })
+  const before = (await api('GET', '/astra')).body.stats
   const replied = async text => (await data()).messages.some(m => m.kind === 'conclusion' && m.text === 'Echo: ' + text)
   await until(() => replied('no login'))
   await login(async () => (await api('POST', '/astra')).body)
@@ -4745,8 +4770,9 @@ test('Astra streams without tools, stops and hands off once on failure or when a
   assert.deepEqual(drafts, [])
   assert.doesNotMatch(JSON.stringify(messages), /private failure|unfinished|HANDOFF/)
   const { stats } = (await api('GET', '/astra')).body
-  assert.deepEqual([stats.count, stats.direct, stats.handed, stats.errors, stats.limits, stats.stopped], [6, 1, 4, 3, 1, 1])
-  assert.deepEqual([stats.input, stats.cached, stats.output], [20, 6, 4])
+  const changes = keys => keys.map(k => stats[k] - before[k])
+  assert.deepEqual(changes(['count', 'direct', 'handed', 'errors', 'limits', 'stopped']), [6, 1, 4, 3, 1, 1])
+  assert.deepEqual(changes(['input', 'cached', 'output']), [20, 6, 4])
   assert.ok(stats.first >= 0 && stats.duration >= 0)
   assert.doesNotMatch(fs.readFileSync(path.join(HOME, 'astra-pilot.json'), 'utf8'), /hello|project|login|waiting|limit me/)
   await api('DELETE', '/astra')

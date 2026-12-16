@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { EventSourceParserStream } from 'eventsource-parser/stream'
 import { HOME, readJson, writeJson } from './store.js'
-import { responses } from './chatgpt.js'
+import { responses, status } from './chatgpt.js'
 
 const file = path.join(HOME, 'astra-pilot.json')
 type Sample = {
@@ -14,6 +14,17 @@ type Sample = {
 }
 let samples: Sample[] | undefined
 const history = () => samples ??= readJson<Sample[]>(file, [])
+
+export function canAnswerDirectly(projectName: string, text: string) {
+  const { connected, limited } = status()
+  if (!connected || limited || text.length > 500) return false
+  const q = text.trim()
+  if (/^(?:wie viel ist |was ist |what is )?\d+(?:[.,]\d+)? *[+*/×−-] *\d+(?:[.,]\d+)?\??$/i.test(q)) return true
+  if (/^(?:übersetze (?:ins|auf) (?:englisch|deutsch)e?|translate (?:in)?to (?:english|german)): +\S.+$/i.test(q)) return true
+  if (q.toLowerCase().includes(projectName.toLowerCase())) return false
+  return /^(?:was ist eine?|what is an?) [\p{L}][\p{L}\d-]{1,39}\?$/iu.test(q) ||
+    /^(?:(?:[Ww]as bedeutet|[Ww]ofür steht|[Ww]hat is) [A-Z]{2,10}|[Ww]hat does [A-Z]{2,10} (?:stand for|mean))\?$/.test(q)
+}
 
 export function summary() {
   const rows = history()

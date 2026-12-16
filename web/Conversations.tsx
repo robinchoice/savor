@@ -792,7 +792,8 @@ function NewConversation({ project }: { project: Project }) {
       go(`/p/${project.id}/fan/${first.fanout!.id}`)
       return
     }
-    const t = await api<Thread>('POST', `/projects/${project.id}/threads`, { text, attachments, agent: chosen ?? project.agent, worktree, ...opts })
+    const autoQuick = !opts && !chosen && agent === project.agent
+    const t = await api<Thread>('POST', `/projects/${project.id}/threads`, { text, attachments, agent: chosen ?? project.agent, worktree, autoQuick, ...opts })
     go(`/p/${project.id}/t/${t.id}`)
   }
   return (

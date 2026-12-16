@@ -548,7 +548,10 @@ route('POST', '/projects/:pid/threads', (params, b, ctx) => {
   const t = store.createThread(p, { title: b.text || 'New conversation', agent, worktree, inbox: b.inbox === true })
   if (b.agent && ctx.auth.origin === 'local') store.updateProject(p.id, { agent })
   emit({ type: 'thread', projectId: p.id, threadId: t.id })
-  sendInput(p, t.id, b, ctx)
+  const direct = b.autoQuick === true && !b.fast && !worktree && !b.attachments?.length &&
+    agent.provider === 'codex' && agent.model === chatgpt.MODEL && !agents.atLimit('codex') &&
+    astra.canAnswerDirectly(p.name, String(b.text ?? ''))
+  sendInput(p, t.id, direct ? { ...b, fast: true, astra: true } : b, ctx)
   return t
 })
 // The same prompt to several agents, each in a new worktree of its own, to compare what they make of it.
