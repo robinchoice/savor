@@ -102,6 +102,8 @@ export function Composer(props: Props) {
   const [reading, setReading] = useState(0)
   const [error, setError] = useState('')
   const [voiceSetup, setVoiceSetup] = useState(false)
+  const [voice, setVoice] = useState<VoiceAction>(null)
+  const [sendTranscript, setSendTranscript] = useState<SendOptions | false>(false)
   // What the running recording said so far.
   const [heard, setHeard] = useState('')
   // 'fan-add' adds an agent to a fan-out, `fan-<i>` changes its i-th agent.
@@ -187,9 +189,10 @@ export function Composer(props: Props) {
   const fanout = props.fanout
   const setFanout = props.setFanout!
   const answers = props.answering
-  const hasInput = !!(text.trim() || files.length || review.length)
+  const recording = voice === 'busy' ? null : voice
+  const hasInput = !!(text.trim() || files.length || review.length || recording)
   const allPicked = !!answers && answers.picked === answers.total
-  const canSend = !reading && (answers ? allPicked || hasInput : hasInput && (!fanout || fanout.length > 1))
+  const canSend = !reading && voice !== 'busy' && (answers ? allPicked || hasInput : hasInput && (!fanout || fanout.length > 1))
   // The fast lane stays chosen on this device, until it is switched off again.
   const [quickOn, setQuickState] = useState(() => localStorage.getItem('savor-quick') === '1')
   const setQuick = (on: boolean) => (on ? localStorage.setItem('savor-quick', '1') : localStorage.removeItem('savor-quick'), setQuickState(on))
@@ -209,6 +212,7 @@ export function Composer(props: Props) {
   }
   const submit = async (steer = false, next = false) => {
     if (!canSend) return
+    if (recording) return recording.finish(steer, next)
     const btw = props.threadId && !answers && text.match(/^\/btw\s+(\S[\s\S]*)$/)?.[1].trim()
     if (btw) return ask(btw)
     const size = files.reduce((sum, f) => sum + f.dataUrl.length, 0)
@@ -232,6 +236,11 @@ export function Composer(props: Props) {
       setError((e as Error).message)
     }
   }
+  useLayoutEffect(() => {
+    if (!sendTranscript) return
+    setSendTranscript(false)
+    void submit(sendTranscript.steer, sendTranscript.next)
+  }, [sendTranscript])
   if (props.submitRef) props.submitRef.current = (next) => submit(false, next)
   const setAgent = (a: AgentConfig) => Promise.resolve(props.setAgent(a)).then(() => setError(''), (e: Error) => setError(e.message))
   // One step along the efforts the model offers, from the next turn on.
@@ -271,7 +280,12 @@ export function Composer(props: Props) {
   }, [draftKey])
   // Text from a recording that ends after this composer is gone goes to the one that shows its draft now, or into
   // the draft.
-  const insertVoice = (s: string) => {
+  const insertVoice = (s: string, send?: SendOptions) => {
+    if (send) {
+      setText((t) => append(t, s))
+      setSendTranscript(send)
+      return
+    }
     const into = composers.get(draftKey)
     if (into) into(s)
     else localStorage.setItem(draftKey, append(localStorage.getItem(draftKey) ?? '', s))
@@ -295,11 +309,11 @@ export function Composer(props: Props) {
         </button>
       )}
       {answers ? (
-        <button class="send wide" title={allPicked ? t('Send your answers and the comment') : canSend ? t('Send the comment; open questions stay unanswered') : t('Pick an answer for each question or write a comment')} disabled={!canSend} onClick={() => submit()}>
+        <button class="send wide" title={recording ? t('Stop and send') : allPicked ? t('Send your answers and the comment') : canSend ? t('Send the comment; open questions stay unanswered') : t('Pick an answer for each question or write a comment')} disabled={!canSend} onClick={() => submit()}>
           {allPicked || !hasInput ? t('Send answers') : t('Send comment')} <ArrowUp size={16} />
         </button>
       ) : (
-        <button class={`send ${fanout ? 'wide' : ''}`} title={queues ? t('Queue (Enter): sent after the current turn') : fanout ? t('Start one conversation per agent') : quick ? t('Ask the fast lane') : t('Send')} disabled={!canSend} onClick={() => submit()}>
+        <button class={`send ${fanout ? 'wide' : ''}`} title={recording ? t('Stop and send') : queues ? t('Queue (Enter): sent after the current turn') : fanout ? t('Start one conversation per agent') : quick ? t('Ask the fast lane') : t('Send')} disabled={!canSend} onClick={() => submit()}>
           {queues ? <ListPlus size={16} /> : <ArrowUp size={16} />}
           {fanout && t('Start {n}', { n: fanout.length })}
         </button>
@@ -355,7 +369,7 @@ export function Composer(props: Props) {
         </div>
       )}
       {error && <div class="error-text pad">{error}</div>}
-      {!!props.voice && <VoiceButton key={props.voice} onText={insertVoice} onHeard={setHeard} onError={setError} onSetup={setVoiceSetup} big />}
+      {!!props.voice && <VoiceButton key={props.voice} onAction={setVoice} onText={insertVoice} onHeard={setHeard} onError={setError} onSetup={setVoiceSetup} big />}
       {heard && (
         // The key keeps Preact from matching it with a later sibling, which would remount the recording button.
         <div key="heard" class="voice-heard pad">
@@ -534,7 +548,7 @@ export function Composer(props: Props) {
             </button>
           )}
           <div class="spacer" />
-          {!props.voice && <VoiceButton onText={insertVoice} onHeard={setHeard} onError={setError} onSetup={setVoiceSetup} />}
+          {!props.voice && <VoiceButton onAction={setVoice} onText={insertVoice} onHeard={setHeard} onError={setError} onSetup={setVoiceSetup} />}
           {sendButtons}
         </div>
       )}
@@ -542,7 +556,10 @@ export function Composer(props: Props) {
   )
 }
 
-function VoiceButton({ onText, onHeard, onError, onSetup, big }: { onText: (s: string) => void; onHeard: (s: string) => void; onError: (e: string) => void; onSetup: (open: boolean) => void; big?: boolean }) {
+type SendOptions = { steer: boolean; next: boolean }
+type VoiceAction = { finish: (steer: boolean, next: boolean) => void } | 'busy' | null
+
+function VoiceButton({ onAction, onText, onHeard, onError, onSetup, big }: { onAction: (action: VoiceAction) => void; onText: (s: string, send?: SendOptions) => void; onHeard: (s: string) => void; onError: (e: string) => void; onSetup: (open: boolean) => void; big?: boolean }) {
   // 'failed': turning the recording into text failed, and it waits to be tried again or discarded.
   const [state, setState] = useState<'idle' | 'starting' | 'recording' | 'transcribing' | 'failed'>('idle')
   const [seconds, setSeconds] = useState(0)
@@ -550,6 +567,7 @@ function VoiceButton({ onText, onHeard, onError, onSetup, big }: { onText: (s: s
   const mounted = useRef(true)
   useEffect(() => () => {
     mounted.current = false
+    onAction(null)
     // A recording this button can no longer show still turns into text, in its conversation's draft.
     rec.current?.stop().then(onText, () => {})
     onHeard('')
@@ -562,6 +580,7 @@ function VoiceButton({ onText, onHeard, onError, onSetup, big }: { onText: (s: s
   }, [state])
 
   const start = async () => {
+    onAction('busy')
     setState('starting')
     try {
       const recording = await record(onHeard)
@@ -572,41 +591,48 @@ function VoiceButton({ onText, onHeard, onError, onSetup, big }: { onText: (s: s
       rec.current = recording
       onError('')
       onSetup(false)
+      onAction({ finish: (steer, next) => stop({ steer, next }) })
       setState('recording')
     } catch (e) {
       if (!mounted.current) return
       if (e instanceof ModelMissing) onSetup(true)
       else onError((e as Error).message)
+      onAction(null)
       setState('idle')
     }
   }
-  const stop = async () => {
+  const stop = async (send?: SendOptions) => {
     // While it turns into text, the recording is nobody else's to stop.
     const recording = rec.current
     if (!recording) return
     rec.current = null
+    onAction('busy')
     setState('transcribing')
     onError('')
     let failed = false
     try {
       const text = await recording.stop()
-      if (text) onText(text)
+      if (text) onText(text, mounted.current ? send : undefined)
     } catch (e) {
       failed = !(e instanceof NothingHeard)
       if (mounted.current) onError((e as Error)?.message || t('Voice input failed.'))
     }
+    if (!mounted.current) return
+    onAction(null)
     if (failed) rec.current = recording
     onHeard('')
     setState(failed ? 'failed' : 'idle')
   }
   const cancel = () => {
+    onAction(null)
     rec.current?.cancel()
     rec.current = null
     onHeard('')
     onError('')
     setState('idle')
   }
-  useShortcut('voice', state === 'recording' || state === 'failed' ? stop : state === 'idle' && start)
+  const insert = () => stop()
+  useShortcut('voice', state === 'recording' || state === 'failed' ? insert : state === 'idle' && start)
   // The big button starts on arrival, once the page shows: browsers give the microphone only to a visible page.
   // Where they also want a tap first, as Safari on iOS may, the error shows and the big button takes the tap.
   useEffect(() => {
@@ -624,7 +650,7 @@ function VoiceButton({ onText, onHeard, onError, onSetup, big }: { onText: (s: s
   if (big)
     return (
       <div class="voice big">
-        <button class={`icon-btn${state === 'recording' ? ' recording' : ''}`} title={state === 'recording' ? t('Stop and insert the text') : state === 'failed' ? t('Transcribe the recording again') : t('Voice input')} disabled={state === 'starting' || state === 'transcribing'} onClick={state === 'recording' || state === 'failed' ? stop : start}>
+        <button class={`icon-btn${state === 'recording' ? ' recording' : ''}`} title={state === 'recording' ? t('Stop and insert the text') : state === 'failed' ? t('Transcribe the recording again') : t('Voice input')} disabled={state === 'starting' || state === 'transcribing'} onClick={state === 'recording' || state === 'failed' ? insert : start}>
           {state === 'transcribing' || state === 'starting' ? <span class="spinner" /> : state === 'failed' ? <RotateCw size={40} /> : <Mic size={40} />}
         </button>
         {state === 'failed' ? (
@@ -667,7 +693,7 @@ function VoiceButton({ onText, onHeard, onError, onSetup, big }: { onText: (s: s
         </>
       )}
       {state === 'transcribing' && <small>{t('Transcribing…')}</small>}
-      <button class={`icon-btn${state === 'recording' ? ' recording' : ''}`} title={state === 'recording' ? t('Stop and insert the text') : state === 'failed' ? t('Transcribe the recording again') : t('Voice input')} disabled={state === 'starting' || state === 'transcribing'} onClick={state === 'recording' || state === 'failed' ? stop : start}>
+      <button class={`icon-btn${state === 'recording' ? ' recording' : ''}`} title={state === 'recording' ? t('Stop and insert the text') : state === 'failed' ? t('Transcribe the recording again') : t('Voice input')} disabled={state === 'starting' || state === 'transcribing'} onClick={state === 'recording' || state === 'failed' ? insert : start}>
         {state === 'transcribing' ? <span class="spinner small" /> : state === 'failed' ? <RotateCw size={17} /> : <Mic size={17} />}
       </button>
     </span>

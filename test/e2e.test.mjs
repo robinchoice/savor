@@ -1281,6 +1281,19 @@ test('voice input turns a recording into text in the composer', async () => {
   await page.fill('.composer textarea', '')
 })
 
+test('regression: send stays disabled while dictating into an empty composer', async () => {
+  await newConversation()
+  await page.fill('.composer textarea', '')
+  await page.click('.voice button[title="Voice input"]')
+  await page.waitForSelector('.voice-heard >> text=Heard')
+  const send = page.locator('.composer .send[title="Stop and send"]')
+  assert.equal(await send.count(), 1)
+  await send.click()
+  await page.waitForSelector('.msg.conclusion >> text=Echo: Heard')
+  assert.equal(await page.locator('.msg.user').count(), 1)
+  assert.equal(await page.inputValue('.composer textarea'), '')
+})
+
 test('a long recording is transcribed in parts, settled at its quietest moment', async () => {
   await newConversation()
   await page.fill('.composer textarea', '')
@@ -1311,19 +1324,19 @@ test('a link with voice=1 opens a new conversation that records right away', asy
 
 test('a failed transcription keeps the recording to try again', async () => {
   await newConversation()
-  await page.fill('.composer textarea', '')
+  await page.fill('.composer textarea', 'Draft')
   await page.route('**/api/voice/transcribe', (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"The speech engine crashed (SIGSEGV)."}' }))
   await page.click('.voice button[title="Voice input"]')
   await page.waitForSelector('.voice-time')
   await page.waitForTimeout(2000)
-  await page.click('.voice button.recording')
+  await page.click('.composer .send[title="Stop and send"]')
   await page.waitForSelector('.error-text >> text=The speech engine crashed (SIGSEGV).')
-  assert.equal(await page.inputValue('.composer textarea'), '')
+  assert.equal(await page.inputValue('.composer textarea'), 'Draft')
   await page.unroute('**/api/voice/transcribe')
   await page.click('.voice button[title="Transcribe the recording again"]')
   await page.waitForFunction(() => document.querySelector('.composer textarea').value.includes('Heard'))
   assert.equal(await page.locator('.error-text').count(), 0)
-  const [, seconds] = (await page.inputValue('.composer textarea')).match(/^Heard (\d+\.\d) seconds/) ?? []
+  const [, seconds] = (await page.inputValue('.composer textarea')).match(/^Draft Heard (\d+\.\d) seconds/) ?? []
   assert.ok(seconds >= 1.9, seconds)
   await page.fill('.composer textarea', '')
 })

@@ -230,6 +230,7 @@ const de: Record<string, string> = {
   'Compare agents': 'Agenten vergleichen',
   'The same prompt, one new worktree each': 'Gleicher Prompt, je ein neuer Worktree',
   'Stop and insert the text': 'Stoppen und Text einfügen',
+  'Stop and send': 'Stoppen und senden',
   'Tap to stop': 'Tippen zum Stoppen',
   'Discard the recording': 'Aufnahme verwerfen',
   'Discard': 'Verwerfen',
