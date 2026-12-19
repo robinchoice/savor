@@ -1911,6 +1911,64 @@ async function pairDevice(name) {
   return (await redeem(pairing.code, name)).headers.get('set-cookie').split(';')[0]
 }
 
+for (const start of ['remote', 'local']) {
+  test(`regression: device handoff leaves a stale question after reconnecting (start on ${start})`, async (t) => {
+    const title = start === 'remote' ? 'Monday meeting' : 'Friday meeting'
+    const project = (await api('POST', '/projects', { path: path.join(TMP, title), create: true })).body
+    const root = `/projects/${project.id}`
+    t.after(() => api('DELETE', root))
+    await api('PATCH', root, { agent: { provider: 'claude' } })
+    const cookie = await pairDevice(title)
+    const device = (await api('GET', '/devices')).body.find((d) => d.name === title)
+    t.after(() => api('DELETE', `/devices/${device.id}`))
+    const desktop = await browser.newPage({ locale: 'en-US', viewport: { width: 1400, height: 900 } })
+    const phone = await browser.newPage({ locale: 'en-US', viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
+    t.after(() => Promise.all([desktop.close(), phone.close()]))
+    await desktop.context().addCookies(await page.context().cookies())
+    const [name, value] = cookie.split('=')
+    await phone.context().addCookies([{ name, value, url: base }])
+    const [first, other] = start === 'remote' ? [phone, desktop] : [desktop, phone]
+
+    await other.goto(`${base}/#/all/inbox`)
+    await other.waitForSelector('.conv-list .new-btn')
+    await first.goto(`${base}/#/p/${project.id}/new`)
+    const input = `handoff: ${title}`
+    await first.fill('.composer textarea', input)
+    await first.click('.composer button.send')
+    await first.waitForSelector('text=Preparing the agenda.')
+    const tid = first.url().split('/').at(-1)
+    const card = other.locator('.conv-list .card').filter({ has: other.locator('.card-title', { hasText: title }) })
+    await card.locator('.card-step').waitFor()
+    fs.writeFileSync(AGENT_LOG + '.release', input)
+    await card.locator('.card-ask').waitFor()
+    assert.equal(new URL(other.url()).hash, '#/all/inbox')
+    await card.locator('.card-title').click()
+    await other.locator('.thread').getByText(`Room for ${title}?`, { exact: true }).waitFor()
+    await first.waitForSelector('.composer.answering')
+
+    await first.context().setOffline(true)
+    await other.click('.option:has-text("Green")')
+    await other.click('.composer button:has-text("Send answers")')
+    await other.waitForSelector('.msg.conclusion:has-text("Booked the Green room.")')
+    await until(async () => !(await api('GET', `${root}/threads/${tid}`)).body.busy)
+    assert.ok(await first.isVisible('.composer.answering'))
+    const connected = first.waitForResponse(`${base}/api/events`)
+    await first.context().setOffline(false)
+    await connected
+    await first.waitForSelector('.msg.conclusion:has-text("Booked the Green room.")')
+    await first.waitForSelector('.composer.answering', { state: 'detached' })
+
+    const { decisions, messages } = (await api('GET', `${root}/threads/${tid}`)).body
+    const answer = start === 'remote' ? 'local' : 'remote'
+    assert.deepEqual(messages.filter((m) => m.kind === 'user').map((m) => m.origin), [start, answer])
+    assert.deepEqual(decisions.map((d) => [d.resolved, d.selected, d.origin]), [[true, 1, answer]])
+    await first.click('.msg.conclusion a:has-text("Agenda")')
+    await first.locator('.rich-content').getByText(`${title} in the Green room.`, { exact: true }).waitFor()
+    assert.equal(new URL(other.url()).hash, `#/all/inbox/${project.id}/${tid}`)
+    assert.equal((await api('POST', '/devices/pairing', undefined, cookie)).status, 403)
+  })
+}
+
 test('a paired device keeps its push subscription until it is revoked', async () => {
   assert.equal((await api('GET', '/push')).body.publicKey, null)
   assert.equal((await api('PUT', '/push', { endpoint: 'https://push.example/x', keys: { p256dh: 'a', auth: 'b' } })).status, 403)

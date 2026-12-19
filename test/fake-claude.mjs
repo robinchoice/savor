@@ -184,6 +184,15 @@ async function turn(text, command) {
     }
     out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: input.slice(5).trim() })
     return
+  } else if (input.startsWith('handoff: ')) {
+    const title = input.slice('handoff: '.length)
+    await call('send_acknowledgement_message', { text: 'Preparing the agenda.', summary: title })
+    await released(input)
+    await call('send_conclusion_message', { text: 'Choose a room.', questions: [{ title: `Room for ${title}?`, options: ['Blue', 'Green'], recommended: 0 }] })
+  } else if (input.startsWith('Decision: Room for ')) {
+    const [title, room] = input.slice('Decision: Room for '.length).split('?\nSelected: ')
+    const doc = await call('create_document', { title, content: `${title} in the ${room} room.` })
+    await call('send_conclusion_message', { text: `Booked the ${room} room. [Agenda](${doc.url})` })
   } else if (input.startsWith('ask:')) {
     await call('send_conclusion_message', { text: 'One question first.', questions: [{ title: input.slice(4).trim(), body: '', options: ['Yes', 'No'], recommended: 1 }] })
   } else if (input.startsWith('approve:')) {

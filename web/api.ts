@@ -49,13 +49,18 @@ const listeners = new Set<Listener>()
 
 export function connectEvents() {
   let version: string | undefined
-  transport.stream('/api/events', (data) => {
+  const receive = (data: string) => {
     const e = JSON.parse(data)
     // The first connect needs no refetch, every later one follows a daemon restart or a lost connection.
     // A daemon that came back updated serves a new UI, so that one loads.
     if (e.type === 'connected' && !version) return void (version = e.version)
     if (e.type === 'connected' && e.version !== version) return location.reload()
     listeners.forEach((l) => l(e))
+  }
+  let close = transport.stream('/api/events', receive)
+  if (transport === direct) window.addEventListener('online', () => {
+    close()
+    close = direct.stream('/api/events', receive)
   })
 }
 
