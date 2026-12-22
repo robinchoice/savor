@@ -31,7 +31,7 @@ for sha in $(git rev-list -30 origin/main); do
   [ -n "$ci" ] && break
 done
 [ -n "$ci" ] || ci=none
-if [ "$ci" != none ] && ! git diff --quiet "$sha" "$head" -- . ':!docs/screenshots' ':!site/img' ':!site/index.html'; then
+if [ "$ci" != none ] && ! git diff --quiet "$sha" "$head" -- . ':!docs/screenshots' ':!site/img' ':!site/index.html' ':!site/de/index.html'; then
   ci="untested commits after ${sha:0:7}"
 fi
 
