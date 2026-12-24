@@ -4,6 +4,7 @@
 // hand, not on release: npm run build && node scripts/demo-video.mjs [scene…], without scenes only the demo.
 // Needs Chromium (npx playwright-core install chromium) and ffmpeg.
 import { execFileSync, spawn } from 'node:child_process'
+import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import http from 'node:http'
 import net from 'node:net'
@@ -71,6 +72,9 @@ const server = spawn(process.execPath, [path.join(ROOT, 'dist/server/index.mjs')
     SAVOR_CLAUDE_BIN: path.join(ROOT, 'scripts/demo-claude.mjs'),
     SAVOR_CODEX_BIN: missing,
     SAVOR_OPENCODE_BIN: missing,
+    SAVOR_PI_BIN: missing,
+    SAVOR_FX_BIN: missing,
+    SAVOR_GH_BIN: missing,
     CLAUDE_CONFIG_DIR: path.join(TMP, 'claude'),
     CODEX_HOME: path.join(TMP, 'codex'),
     GIT_CONFIG_GLOBAL: path.join(TMP, 'gitconfig'),
@@ -106,12 +110,12 @@ try {
   browser = await chromium.launch({ executablePath: process.env.SAVOR_CHROMIUM })
 
   // Records one scene. play gets the page once its start route is ready; everything before that is cut.
-  async function record(name, { viewport = SIZE, phone = false, gif = false, start = `/p/${project.id}`, ready }, play) {
+  async function record(name, { viewport = SIZE, phone = false, gif = false, start = `/p/${project.id}`, ready, locale = 'en-US' }, play) {
     const scale = phone ? 2 : 1
     const size = { width: viewport.width * scale, height: viewport.height * scale }
     const context = await browser.newContext({
       viewport,
-      locale: 'en-US',
+      locale,
       timezoneId: TZ,
       recordVideo: { dir: path.join(TMP, name), size },
       ...(phone && { deviceScaleFactor: scale, isMobile: true, hasTouch: true }),
@@ -175,7 +179,49 @@ try {
     console.log(path.relative(ROOT, path.join(out, `${name}.mp4`)))
   }
 
+  async function handoff(de) {
+    const folder = path.join(TMP, 'kontor')
+    fs.mkdirSync(folder, { recursive: true })
+    const kontor = await api('POST', '/projects', { path: folder, name: 'Kontor' })
+    const name = de ? 'handoff-de' : 'handoff'
+    await record(name, { start: `/p/${kontor.id}/new`, ready: '.composer textarea', locale: de ? 'de-DE' : 'en-US' }, async ({ page, wait, click, type }) => {
+      await wait(800)
+      await type(de ? 'Lass Brotzeit für 12 Gäste je ein Brötchen planen. Prüfe die Menge. Nur ein Entwurf.' : 'Ask Brotzeit to plan one roll each for 12 guests. Check the count. Draft only.')
+      const link = '.msg.ack a:has-text("Brotzeit")'
+      await page.waitForSelector(link)
+      const source = new URL(page.url()).hash
+      await wait(2200)
+      await click(link)
+      await page.waitForSelector('.msg.from-agent')
+      await page.waitForSelector(de ? '.messages :text("keine Freigabe")' : '.messages :text("not approval")')
+      const target = new URL(page.url()).hash
+      assert.ok(target.startsWith(`#/p/${project.id}/t/`))
+      assert.equal(await page.locator('.from-agent-link').getAttribute('href'), source)
+      const thread = () => api('GET', `${p}/threads/${target.split('/').at(-1)}`)
+      const [question] = (await thread()).decisions
+      assert.equal(question.resolved, false)
+      await wait(4800)
+      await click(de ? '.option:has-text("Als Entwurf behalten")' : '.option:has-text("Keep as draft")')
+      await wait(900)
+      await click(de ? '.composer button:has-text("Antworten senden")' : '.composer button:has-text("Send answers")')
+      await page.waitForSelector(de ? '.messages :text("bleibt ein Entwurf")' : '.messages :text("stays a draft")')
+      const [answer] = (await thread()).decisions
+      assert.equal(answer.id, question.id)
+      assert.equal(answer.resolved, true)
+      assert.equal(answer.selected, 0)
+      await wait(2200)
+      await click('.from-agent-link')
+      await page.waitForSelector('.msg.conclusion :text("7 + 5 = 12")')
+      assert.equal(new URL(page.url()).hash, source)
+      assert.equal(new URL(await page.locator('.msg.conclusion a').getAttribute('href'), base).hash, target)
+      await page.mouse.move(950, 580, { steps: 20 })
+      await wait(5000)
+    })
+  }
+
   const scenes = {
+    handoff: () => handoff(false),
+    'handoff-de': () => handoff(true),
     // The README's demo: a task, the agent's question, the result in the live preview, then a change to it.
     demo: () =>
       record('demo', { gif: true, ready: 'text=Website launch checklist' }, async ({ page, wait, click, type }) => {

@@ -57,6 +57,43 @@ const say = (text) => out({ type: 'assistant', parent_tool_use_id: null, message
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const pause = () => sleep(Number(process.env.DEMO_PAUSE_MS ?? 0))
 
+async function handoff(input, de) {
+  const guests = Number(input.match(/\d+/)[0])
+  const target = await call('start_conversation', {
+    project: path.join(process.env.DEMO_ROOT, 'brotzeit'),
+    label: de ? 'Backplan für Samstag' : 'Saturday bake plan',
+    prompt: de ? `Backplan für ${guests} Gäste. Je ein Brötchen, nur ein Entwurf. Frag Robin vor der Freigabe.` : `Bake plan for ${guests} guests. One roll each, draft only. Ask Robin before approval.`,
+  })
+  const ref = { project: target.project, id: target.id }
+  await call('send_acknowledgement_message', {
+    label: de ? 'Frühstück für Gäste' : 'Breakfast for guests',
+    summary: de ? 'Backplan bei Brotzeit anfragen und Menge prüfen.' : 'Request a bake plan from Brotzeit and verify the count.',
+    text: de ? `[Brotzeit](${target.url}) erstellt den Backplan. Ich prüfe die Menge.` : `[Brotzeit](${target.url}) is drafting the bake plan. I’ll check the count.`,
+  })
+  async function waitForReply(match) {
+    for (let i = 0; i < 120; i++) {
+      const { messages } = await call('read_conversation', ref)
+      const reply = messages.find((m) => m.kind === 'conclusion' && match(m))
+      if (reply) return reply.text
+      await sleep(250)
+    }
+    throw new Error('Timed out waiting for Brotzeit')
+  }
+  const plan = await waitForReply((m) => m.questions?.length)
+  const [rye, wheat] = plan.match(/\d+/g).map(Number)
+  const total = rye + wheat
+  if (total !== guests) throw new Error(`Expected ${guests} rolls, got ${total}`)
+  await sleep(3500)
+  await call('send_to_conversation', { ...ref, text: de ? `Die Menge stimmt für ${guests} Gäste.` : `The count checks out for ${guests} guests.` })
+  const result = await waitForReply((m) => m.text?.includes(de ? 'bleibt ein Entwurf' : 'stays a draft'))
+  const sum = `${rye} + ${wheat} = ${total}`
+  await call('send_conclusion_message', {
+    text: de
+      ? `**${sum} Brötchen** für ${guests} Gäste. Genau eins pro Person.\n\n${result} [Backplan und Entscheidung bei Brotzeit](${target.url})`
+      : `**${sum} rolls** for ${guests} guests. Exactly one each.\n\n${result} [Bake plan and decision in Brotzeit](${target.url})`,
+  })
+}
+
 const CHECKLIST = `# Website Launch Checklist
 
 ## Domain
@@ -90,8 +127,29 @@ async function turn(text) {
   started = true
   const label = text.includes('"threadLabel":null')
 
-  // The screenshots' scenario: Savor working on Savor's own landing page and on two more of our projects.
-  if (input.includes('Rework the landing page')) {
+  if (/^(Lass Brotzeit|Ask Brotzeit)/.test(input)) {
+    await handoff(input, input.startsWith('Lass'))
+  } else if (/^(Backplan für|Bake plan for)/.test(input)) {
+    const de = input.startsWith('Backplan')
+    await pause()
+    await call('send_conclusion_message', {
+      text: de ? 'Samstag · **7 Roggenbrötchen und 5 Weizenbrötchen**' : 'Saturday · **7 rye rolls and 5 wheat rolls**',
+      questions: [{
+        title: de ? 'Robin, soll der Backplan in die Produktion?' : 'Robin, send this plan to production?',
+        body: de ? 'Ich empfehle, wie beauftragt beim Entwurf zu bleiben.' : 'I recommend keeping the draft as requested.',
+        options: de ? ['Als Entwurf behalten', 'Freigeben'] : ['Keep as draft', 'Approve'],
+        recommended: 0,
+      }],
+    })
+  } else if (/^(Die Menge stimmt|The count checks out)/.test(input)) {
+    const context = JSON.parse(text.split('Savor context:\n')[1].split('\n')[0])
+    if (context.requestOrigin !== 'agent' || !context.decisions.length) throw new Error('Expected an agent message with an open decision')
+    await call('send_conclusion_message', {
+      text: input.startsWith('Die') ? 'Kontors Mengenprüfung ist keine Freigabe. Robin entscheidet.' : 'Kontor’s count check is not approval. Robin decides.',
+    })
+  } else if (/Selected: (Als Entwurf behalten|Keep as draft)/.test(input)) {
+    await call('send_conclusion_message', { text: input.includes('Entwurf') ? 'Robin hat entschieden. Der Backplan bleibt ein Entwurf.' : 'Robin decided. The bake plan stays a draft.' })
+  } else if (input.includes('Rework the landing page')) {
     if (label) await call('set_thread_label', { label: 'Landing page rework' })
     await call('send_acknowledgement_message', { text: 'Reworking site/index.html.', summary: 'Dark landing page with numbered steps.' })
     say('Drafting the hero and the five steps.')
