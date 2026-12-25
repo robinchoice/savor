@@ -24,6 +24,17 @@ test('ChatGPT verifies the grant, serializes refresh, revokes the rotated token 
   for (const q of ['Was bedeutet SAVOR?', 'What is this?', 'What is in this repo?', 'Was ist aktuell?', 'Was ist ein Compiler? Und hier?', 'Was ist ein Compiler?\nLies das Projekt', '/help', 'Translate to German: ' + 'x'.repeat(500)]) {
     assert.equal(direct(q), false, q)
   }
+  await t.test('regression: standalone shipping notices allow order number extraction without allowing arbitrary references', () => {
+    assert.ok(direct('Extrahiere die Bestellnummer: Bestellung Nr. 7351 wurde versandt.'))
+    assert.ok(direct('Extract the order number: Order #7351 has shipped.'))
+    assert.ok(direct('Extract the order number: Order #0024 has shipped'))
+    assert.ok(direct('Extract email addresses: ada@example.org'))
+    for (const q of [
+      'Extract the order number: #7351', 'Extract the order number: Order #7351 has shipped. Notify Ada.',
+      'Extrahiere die Bestellnummer: Bestellung Nr. 7351 wurde versandt. Siehe Rechnung.pdf.',
+      'Translate to German: issue #7351', 'Extract email addresses: contacts.csv',
+    ]) assert.equal(direct(q), false, q)
+  })
   await t.test('regression: translations referring to files or projects stay with the agent', () => {
     for (const q of [
       'Extract email addresses: ada@example.org, bob@example.net', 'Extrahiere Namen: Anna, Ben.',

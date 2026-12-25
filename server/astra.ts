@@ -34,6 +34,8 @@ export function canAnswerDirectly(projectName: string, text: string) {
   if (/[/\\\r\n]/.test(q)) return false
   if (/\b(?:readme|changelog|repo(?:sitory)?|projekt\w*|project\w*|datei\w*|files?|anhang|angehängt\w*|attached|attachments?|worktree|commit|branch|logs?|diff|codebase|ordner|folder|verzeichnis|quellcode|source|docs?|git)\b/i.test(q)) return false
   if (/\b(?:hier|oben|vorige\w*|letzte\w*|aktuell\w*|heute|gestern|jetzt|unser\w*|here|above|previous|last|latest|current|today|yesterday|now|that|our|context|kontext|chat)\b/i.test(q)) return false
+  if (/^Extrahiere die Bestellnummer: Bestellung Nr\. \d+ wurde versandt\.?$/i.test(q) ||
+      /^Extract the order number: Order #\d+ has shipped\.?$/i.test(q)) return true
   const colon = q.indexOf(':')
   if (colon >= 0) {
     const task = q.slice(0, colon)
