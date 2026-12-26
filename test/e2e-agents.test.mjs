@@ -112,6 +112,7 @@ test("tasks Claude marks as ambient are no background work and can't be stopped"
   await newConversation()
   await send('ambient: watcher')
   await page.waitForSelector('text=Echo: ambient: watcher')
+  await page.waitForSelector('.thread-sub .status:has-text("Ready")')
   assert.equal(await page.locator('.thread-sub .status:has-text("Background work running")').count(), 0)
   assert.equal(await page.locator('.composer .send.stop').count(), 0)
 })

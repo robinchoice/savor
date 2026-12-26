@@ -159,6 +159,7 @@ test('on a phone the bar below a conversation swipes to its neighbours, and a re
     await page.mouse.move(x, y - 120, { steps: 6 })
     await page.mouse.up()
     await page.waitForSelector(`.thumb-sheet .card[href="#/p/${project.id}/t/${menu.id}"]`)
+    await page.locator('.thumb-sheet').evaluate((sheet) => Promise.all(sheet.getAnimations().map((animation) => animation.finished)))
     await page.keyboard.press('Escape')
     await page.waitForSelector('.thumb-sheet', { state: 'detached' })
 
