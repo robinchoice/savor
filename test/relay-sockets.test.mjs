@@ -229,7 +229,7 @@ test('spoofed X-Forwarded-For does not bypass the rate limit', async () => {
   const outcomes = []
   for (let i = 0; i < 70; i++) {
     const r = await new Promise((resolve) => {
-      const req = http.request(relayBase + '/connect?id=x', { headers: { connection: 'upgrade', upgrade: 'websocket', 'sec-websocket-version': '13', 'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==', 'x-forwarded-for': `10.0.${i}.1` } })
+      const req = http.request(relayBase + '/connect?id=x', { headers: { connection: 'upgrade', upgrade: 'websocket', 'sec-websocket-version': '13', 'sec-websocket-key': Buffer.from('the sample nonce').toString('base64'), 'x-forwarded-for': `10.0.${i}.1` } })
       req.on('upgrade', (res, sock) => (sock.destroy(), resolve('upgraded')))
       req.on('error', () => resolve('refused'))
       req.on('response', () => resolve('refused'))
