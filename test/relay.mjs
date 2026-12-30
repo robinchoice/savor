@@ -82,7 +82,7 @@ async function setupRelay() {
   browser = await chromium.launch({ executablePath: process.env.SAVOR_CHROMIUM })
 }
 
-async function setup() {
+async function setup({ daemonEnv = {} } = {}) {
   await setupRelay()
   const daemonPort = await freePort()
   daemonBase = `http://127.0.0.1:${daemonPort}`
@@ -94,6 +94,7 @@ async function setup() {
       SAVOR_CLAUDE_BIN: path.join(ROOT, 'test/fake-claude.mjs'),
       SAVOR_TUNNEL_HANDSHAKE_MS: String(HANDSHAKE_MS),
       SAVOR_USAGE_URL: relayBase + '/usage',
+      ...daemonEnv,
     },
     'Savor running',
     ['--import', './test/fake-astra.mjs'],

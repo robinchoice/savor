@@ -192,8 +192,18 @@ export function listDevices(by?: string) {
     .map(({ tokenHash, publicKey, push, addedBy, ...d }) => ({ ...d, via: publicKey ? 'relay' : 'lan', ...(addedBy && { addedBy: all.find((a) => a.id === addedBy)?.name ?? null }) }))
 }
 
+// A permanent relay pairing can manage the approved folder and request a service update.
+// It keeps remote origin for all other checks, including prompts and terminal access.
+export function primaryClient(auth: Auth) {
+  const d = auth.device
+  if (!d?.publicKey || d.expiresAt || d.addedBy || auth.origin !== 'remote' || process.env.SAVOR_SETUP || DEMO_CODE) return
+  const s = store.state()
+  if (s.primaryClient?.id === d.id && s.devices.some((x) => x.id === d.id && x.publicKey === d.publicKey && !x.expiresAt && !x.addedBy)) return s.primaryClient
+}
+
 export function revokeDevice(id: string) {
   const s = store.state()
+  if (s.primaryClient?.id === id) delete s.primaryClient
   s.devices = s.devices.filter((d) => d.id !== id)
   store.saveState(s)
 }

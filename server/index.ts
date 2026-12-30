@@ -17,6 +17,7 @@ import * as fastlane from './fastlane.js'
 import * as mobile from './mobile-preview.js'
 import * as browser from './browser.js'
 import * as processes from './processes.js'
+import { installServerUpdate, latestServerVersion } from './server-update.js'
 import * as devices from './devices.js'
 import * as files from './files.js'
 import * as awake from './awake.js'
@@ -118,21 +119,27 @@ function sendInput(p: store.Project, tid: string, b: any, ctx: Ctx) {
 // ---- session ----
 
 const SYSTEM = `${({ linux: 'Linux', darwin: 'macOS', win32: 'Windows' } as Record<string, string>)[process.platform] ?? process.platform} ${process.arch}`
-route('GET', '/me', (_, __, ctx) => ({
-  origin: ctx.auth.origin,
-  device: ctx.auth.device?.name ?? null,
-  approver: !!(ctx.auth.device?.approver && !ctx.auth.device.expiresAt),
-  expiresAt: ctx.auth.device?.expiresAt ?? null,
-  awake: awake.isAwake(),
-  host: os.hostname(),
-  version: VERSION,
-  system: SYSTEM,
-  projectsDir: store.projectsDir(),
-  // A Savor Cloud instance (cloud/install.sh): a server of its own, reached only from devices.
-  cloud: !!process.env.SAVOR_SETUP,
-  // First start on this computer: no projects yet and no default agent chosen, so the UI offers the setup.
-  setup: ctx.auth.origin === 'local' && !store.state().agent && !store.state().projects.length,
-}))
+route('GET', '/me', (_, __, ctx) => {
+  const primary = devices.primaryClient(ctx.auth)
+  return {
+    origin: ctx.auth.origin,
+    device: ctx.auth.device?.name ?? null,
+    pairingId: ctx.auth.device?.publicKey ? ctx.auth.device.id : undefined,
+    primaryRoot: primary?.root,
+    serverUpdate: !!primary && !!serviceUpdate,
+    approver: !!(ctx.auth.device?.approver && !ctx.auth.device.expiresAt),
+    expiresAt: ctx.auth.device?.expiresAt ?? null,
+    awake: awake.isAwake(),
+    host: os.hostname(),
+    version: VERSION,
+    system: SYSTEM,
+    projectsDir: store.projectsDir(),
+    // A Savor Cloud instance (cloud/install.sh): a server of its own, reached only from devices.
+    cloud: !!process.env.SAVOR_SETUP,
+    // First start on this computer: no projects yet and no default agent chosen, so the UI offers the setup.
+    setup: ctx.auth.origin === 'local' && !store.state().agent && !store.state().projects.length,
+  }
+})
 route('POST', '/awake', (_, b, ctx) => {
   localOnly(ctx)
   awake.setAwake(!!b.on)
@@ -212,6 +219,29 @@ const toolOf = (params: Params) => {
   return params.tool as signin.Tool
 }
 const onHost = (ctx: Ctx) => ctx.auth.origin === 'local' && !ctx.auth.device && !process.env.SAVOR_SETUP
+route('PUT', '/primary-client', (_, b, ctx) => {
+  if (!onHost(ctx) || process.env.SAVOR_DEMO_PAIRING) throw new Forbidden('Only available on this computer.')
+  const s = store.state()
+  const old = s.primaryClient
+  if (b.id === null) delete s.primaryClient
+  else {
+    const d = s.devices.find((x) => x.id === b.id)
+    if (!d?.publicKey || d.owner || d.expiresAt || d.addedBy) throw new BadRequest('Choose a permanent relay pairing.')
+    if (old && old.id !== d.id) throw new BadRequest('Revoke the current primary client first.')
+    const root = store.expand(String(b.root ?? ''))
+    if (!root.startsWith(os.homedir() + '/') || path.relative(os.homedir(), root).split(path.sep).some((part) => part.startsWith('.')) ||
+        !fs.statSync(root, { throwIfNoEntry: false })?.isDirectory() || fs.realpathSync(root) !== root)
+      throw new BadRequest('Choose an existing projects folder under your home directory.')
+    s.primaryClient = { id: d.id, root, grant: store.newId() }
+  }
+  store.saveState(s)
+  if (old) {
+    closeDevice(old.id)
+    disconnectDevice(old.id)
+  }
+  emit({ type: 'devices' })
+  return {}
+})
 route('GET', '/astra', (_, __, ctx) => onHost(ctx)
   ? { ...chatgpt.status(), host: true, stats: astra.summary() }
   : { connected: chatgpt.status().connected, limited: chatgpt.status().limited })
@@ -434,10 +464,28 @@ route('GET', '/projects', () =>
     return { ...p, counts }
   }),
 )
+// Only projects directly in the approved folder or its archive. Never follow a link
+// into an unrelated directory or open a project's hidden settings as another project.
+function managedPath(ctx: Ctx, input: string) {
+  const primary = devices.primaryClient(ctx.auth)
+  if (!primary || typeof input !== 'string' || !/^(~\/|\/)/.test(input)) throw new Forbidden('Only available on this computer.')
+  const dir = store.expand(input)
+  const root = primary.root
+  const rel = path.relative(root, dir)
+  if (!/^(?:_(?:archive|paused)\/)?[^._/][^/]*$/.test(rel) || fs.realpathSync(root) !== root ||
+      [path.dirname(dir), dir, path.join(dir, '.savor'), path.join(dir, '.savor', 'project.json'), path.join(dir, '.git')].some((p) => fs.lstatSync(p, { throwIfNoEntry: false })?.isSymbolicLink()))
+    throw new Forbidden('Choose a project directly in the approved server folder or its archive, without symbolic links.')
+  return dir
+}
+
 route('POST', '/projects', (_, b, ctx) => {
   if (b.type !== undefined && (typeof b.type !== 'string' || !Object.hasOwn(projectRoles, b.type))) throw new BadRequest('Unknown project type.')
   let dir = b.path
-  if (ctx.auth.origin !== 'local') {
+  if (ctx.auth.origin !== 'local' && dir !== undefined) {
+    dir = managedPath(ctx, dir)
+    if (b.create || b.confirm !== b.path || !fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory())
+      throw new BadRequest('Confirm an existing server folder.')
+  } else if (ctx.auth.origin !== 'local') {
     if (b.create !== true || b.path !== undefined || typeof b.folder !== 'string' || !/^[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)*$/u.test(b.folder))
       throw new Forbidden('Remote devices can only create a new folder in the projects folder.')
     const root = store.expand(store.projectsDir())
@@ -492,10 +540,21 @@ route('PATCH', '/projects/:pid', (params, b, ctx) => {
 })
 // Moves or renames the project folder, or points the project at where it already is. `dryRun` only shows the plan.
 route('POST', '/projects/:pid/move', (params, b, ctx) => {
-  localOnly(ctx)
+  const remote = ctx.auth.origin !== 'local'
+  if (remote && !devices.primaryClient(ctx.auth)) localOnly(ctx)
   const p = project(params)
+  if (remote) {
+    managedPath(ctx, p.path)
+    const to = managedPath(ctx, b.path)
+    if (fs.existsSync(to) || projectBusy(p) || b.force || (!b.dryRun && (b.from !== p.path || b.path !== to)))
+      throw new BadRequest('Check the move again and stop any running processes first.')
+  }
   if (!/^(~\/|\/)/.test(String(b.path ?? ''))) throw new BadRequest('Give an absolute path or one starting with ~/.')
-  if (b.dryRun) return move.planMove(p, b.path)
+  if (b.dryRun) {
+    const plan = move.planMove(p, b.path)
+    if (remote && plan.processes.length) throw new BadRequest('Check the move again and stop any running processes first.')
+    return plan
+  }
   try {
     return move.moveProject(p, b.path, { link: b.link !== false, force: !!b.force })
   } catch (e) {
@@ -504,7 +563,12 @@ route('POST', '/projects/:pid/move', (params, b, ctx) => {
   }
 })
 route('DELETE', '/projects/:pid', (params, _, ctx) => {
-  localOnly(ctx)
+  if (ctx.auth.origin !== 'local') {
+    if (!devices.primaryClient(ctx.auth)) localOnly(ctx)
+    const p = project(params)
+    if (ctx.query.get('confirm') !== managedPath(ctx, p.path) || projectBusy(p))
+      throw new BadRequest('Confirm the current project path and finish running work first.')
+  }
   store.removeProject(params.pid)
   terminal.closeProject(params.pid)
   emit({ type: 'projects' })
@@ -1383,6 +1447,43 @@ const restart = { updated: false, at: null as number | null, timer: undefined as
 const APPIMAGE = process.env.SAVOR_EXIT_ON_UPDATE
 delete process.env.SAVOR_EXIT_ON_UPDATE
 
+const serviceUpdate = process.platform === 'linux' && process.arch === 'x64' && APPIMAGE === path.join(os.homedir(), 'Applications', 'Savor.AppImage') ? APPIMAGE : null
+const imageId = (s?: fs.Stats) => s && `${s.ino}:${s.mtimeMs}:${s.size}`
+const runningImage = serviceUpdate && imageId(fs.lstatSync(serviceUpdate))
+const projectBusy = (p: store.Project) => terminal.hasShell(p.id) || store.listProcs(p).length ||
+  store.listThreads(p).some((t) => agents.working(p, t) || agents.preparingOrCompacting(t.id) || fastlane.isAnswering(t.id))
+
+function requireIdle() {
+  if (agents.anyBusy() || terminal.hasShell() || store.listProjects().some(projectBusy))
+    throw new BadRequest('Finish active work and close running terminals before restarting.')
+}
+
+let installing = false
+route('GET', '/server-update', (_, __, ctx) => {
+  if (!serviceUpdate || !devices.primaryClient(ctx.auth)) throw new Forbidden('Only the primary client can update this server.')
+  return asBadRequest(async () => ({ version: await latestServerVersion() }))
+})
+route('POST', '/server-update', async (_, b, ctx) => {
+  const grant = devices.primaryClient(ctx.auth)
+  if (!serviceUpdate || !grant) throw new Forbidden('Only the primary client can update this server.')
+  if (installing) throw new BadRequest('An update is in progress.')
+  const check = () => {
+    if (ctx.res.destroyed || devices.primaryClient(ctx.auth)?.grant !== grant.grant) throw new Forbidden('Primary access revoked.')
+    const file = fs.lstatSync(serviceUpdate)
+    if (!file.isFile() || imageId(file) !== runningImage) throw new BadRequest('The server installation changed. Check again.')
+    requireIdle()
+  }
+  check()
+  installing = true
+  try {
+    await asBadRequest(() => installServerUpdate(serviceUpdate, b.version, check))
+    ctx.res.once('finish', () => setImmediate(restartNow))
+    return { version: b.version }
+  } finally {
+    installing = false
+  }
+})
+
 function scheduleRestart() {
   clearTimeout(restart.timer)
   restart.at = store.state().autoRestart === false ? null : Date.now() + RESTART_COUNTDOWN
@@ -1397,12 +1498,11 @@ function restartNow() {
 }
 
 function exitOnUpdate(file: string) {
-  const id = (s?: fs.Stats) => s && `${s.ino}:${s.mtimeMs}:${s.size}`
-  const installed = id(fs.statSync(file))
+  const installed = imageId(fs.statSync(file))
   let last = installed
   let updatedAt = 0
   const check = setInterval(() => {
-    const now = id(fs.statSync(file, { throwIfNoEntry: false }))
+    const now = imageId(fs.statSync(file, { throwIfNoEntry: false }))
     // Wait until the new file stays the same between two checks, in case it is still being written.
     const settled = now && now !== installed && now === last
     last = now
@@ -1417,8 +1517,9 @@ function exitOnUpdate(file: string) {
 
 // `left` instead of a time of day, so a device whose clock is off still counts down correctly.
 route('GET', '/restart', () => ({ updated: restart.updated, left: restart.at && Math.max(0, restart.at - Date.now()) }))
-route('GET', '/health', () => listWarnings(restart.updated && !restart.at))
-route('POST', '/restart', () => {
+route('GET', '/health', (_, __, ctx) => listWarnings(ctx.auth.origin === 'local' && restart.updated && !restart.at))
+route('POST', '/restart', (_, __, ctx) => {
+  localOnly(ctx)
   if (!restart.updated) throw new BadRequest('No update is waiting for a restart.')
   restartNow()
 })

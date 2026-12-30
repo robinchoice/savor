@@ -86,7 +86,7 @@ function App() {
     )
   }, [mode, link.connected])
   // Whether this device may let others in changes at the computer while its page is open.
-  useEvent((e) => e.type === 'devices' && !!me && void api<Me>('GET', '/me').then(setMe, () => {}), [!!me])
+  useEvent((e) => (e.type === 'devices' || e.type === 'connected') && !!me && void api<Me>('GET', '/me').then(setMe, () => {}), [!!me])
   useNotifications(route[2] === 't' ? route[3] : undefined, projects, me)
   useEffect(() => {
     if (projects?.length && !['p', 'all', 'devices', 'pair', 'rpair', 'scan'].includes(route[0])) {
@@ -162,7 +162,7 @@ function App() {
   else if (project) {
     if (section === 'files') main = <FilesView key={project.id} project={project} rest={rest} />
     else if (section === 'workflows') main = <Workflows key={project.id} project={project} rest={rest} />
-    else if (section === 'settings') main = <Settings key={project.id} project={project} />
+    else if (section === 'settings') main = <Settings key={project.id} project={project} me={me} />
     else if (section === 'export') main = <ExportView key={project.id} project={project} />
     else if (section === 'today') main = <TodayView key={project.id} project={project} />
     else if (study) main = <StudyView key={project.id} project={project} threadId={section === 't' ? rest[0] : undefined} isNew={section === 'new'} />
@@ -177,8 +177,8 @@ function App() {
   return (
     <div class={`app ${!hasDock && terminal && terminalMax ? 'terminal-max' : ''}`}>
       {mode === 'relay' && !link.connected && <div class="link-banner">{t('Reconnecting to your computer…')}</div>}
-      <UpdateBanner />
-      <RestartBanner />
+      {me.origin === 'local' && !me.device && <UpdateBanner />}
+      <RestartBanner local={me.origin === 'local'} />
       <TopBar projects={projects ?? []} active={project} all={route[0] === 'all'} me={me} setMe={setMe} />
       {project && <SubBar project={project} projects={projects ?? []} section={section} threadId={section === 't' ? rest[0] : undefined} />}
       {route[0] === 'all' && <AllBar section={route[1]} />}
@@ -229,7 +229,7 @@ function UpdateBanner() {
 
 // The daemon restarts into an update it found installed: the UI counts down to it, so the short
 // moment without Savor doesn't come out of nowhere. With automatic restarts off it only offers one.
-function RestartBanner() {
+function RestartBanner({ local }: { local: boolean }) {
   const [restart] = useApi<{ updated: boolean; left: number | null }>('/restart', (e) => e.type === 'restart')
   const [requested, setRequested] = useState(false)
   const [now, setNow] = useState(Date.now())
@@ -250,7 +250,7 @@ function RestartBanner() {
     <div class="update-banner">
       {restarting ? <span class="spinner" /> : <RefreshCw size={15} />}
       <span>{restarting ? t('Savor is restarting…') : left ? t('Savor restarts in {n} s to finish an update', { n: left }) : t('Savor was updated')}</span>
-      {!restarting && (
+      {!restarting && local && (
         <button class="ghost small" onClick={restartNow}>
           {t('Restart now')}
         </button>

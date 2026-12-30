@@ -12,7 +12,7 @@ import { PairingCode, RELAY_LABEL, type DeviceRow, type Pairing, type RelayState
 import { forgetProfile, loadProfile, loadProfiles, switchProfile } from './transport'
 import { megabytes, type VoiceModels } from './voice'
 import { resetLayout } from './Layout'
-import { langPref, plural, setLang, t, type LangPref } from './i18n'
+import { langPref, plural, setLang, t, tx, type LangPref } from './i18n'
 
 const REPO = 'https://github.com/robinchoice/savor'
 
@@ -649,22 +649,61 @@ export function DesktopSwitch({ pair = true }: { pair?: boolean }) {
   )
 }
 
+function ServerUpdate({ me }: { me: Me }) {
+  const [status, setStatus] = useState('')
+  const [busy, setBusy] = useState(false)
+  const run = async () => {
+    setBusy(true)
+    setStatus(t('checking…'))
+    try {
+      const { version } = await api('GET', '/server-update')
+      if (!version) return setStatus(t('up to date'))
+      if (!confirm(t('Update {host} from {current} to {version} and restart the server? This app will reconnect automatically.', { host: me.host, current: me.version, version }))) return setStatus('')
+      setStatus(t('Verifying the release. Waiting for the server to restart…'))
+      await api('POST', '/server-update', { version }).catch((e) => {
+        if (e.message !== t('Connection lost')) throw e
+        setStatus(t('Update status unknown. Waiting for the server to reconnect…'))
+      })
+      // A new daemon version reloads the UI on reconnect. Keep a way back if startup fails.
+      await new Promise((resolve) => setTimeout(resolve, 60000))
+      setStatus(t('Check the server console. The previous image is Savor.AppImage.previous.'))
+    } catch (e) {
+      setStatus(tx((e as Error).message))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return <div class="box row-item">
+    <div><b>{me.host}</b><small class="muted">Savor {me.version}{status && ` · ${status}`}</small></div>
+    <button class="ghost small" disabled={busy} onClick={run}>{t('Update server')}</button>
+  </div>
+}
+
 // Savor has no accounts: this is the computer it runs on, or on a paired device, that device.
 export function AccountDialog({ me, projects, toggleAwake, open, onClose }: { me: Me; projects: number; toggleAwake: () => void; open: (what: 'feedback' | 'appearance' | 'shortcuts') => void; onClose: () => void }) {
   const local = me.origin === 'local'
   const prefs = usePrefs()
   const [canNotify, notifyOn, toggleNotify] = useNotificationToggle(!local)
   const [update, setUpdate] = useState('')
-  const [available, setAvailable] = useState(false)
+  const [app, setApp] = useState<{ platform: string; version: string } | null>(null)
+  useEffect(() => { desktop?.appInfo?.().then(setApp) }, [])
+  const mac = app?.platform === 'darwin'
+  const [available, setAvailable] = useState<string | null>(null)
+  const [updating, setUpdating] = useState(false)
   const checkUpdate = async () => {
+    setUpdating(true)
     setUpdate(t('checking…'))
     const version = await desktop!.checkForUpdates().catch(() => undefined)
-    setUpdate(version ? t('{version} is available', { version }) : version === null ? t('up to date') : t('could not check for updates'))
-    setAvailable(!!version)
+    setUpdate(version ? t('{version} is available', { version }) : version === null ? t('up to date') : mac && !local ? t('Mac update failed. Check the installed version and use client-only mode.') : t('could not check for updates'))
+    setUpdating(false)
+    setAvailable(version ?? null)
   }
   const installUpdate = () => {
     setUpdate(t('installing, Savor restarts…'))
-    desktop!.installUpdate().catch(() => setUpdate(t('could not install the update')))
+    setUpdating(true)
+    desktop!.installUpdate(available!).then((ok) => {
+      if (ok === false) setUpdate('')
+    }).catch(() => setUpdate(mac ? t('Mac update failed. Check the installed version and use client-only mode.') : t('could not install the update'))).finally(() => setUpdating(false))
   }
   const forget = () => confirm(t('Forget this computer on this device? You will need to pair again.')) && forgetProfile().then(() => location.replace('/'))
   return (
@@ -705,17 +744,26 @@ export function AccountDialog({ me, projects, toggleAwake, open, onClose }: { me
                   {t('Remote device · connected to {host}', { host: me.host })}
                   {loadProfile() ? ` ${t('via relay')}` : ''}
                   {me.expiresAt && ` · ${t('access until {time}', { time: new Date(me.expiresAt).toLocaleString() })}`}
-                  {` · Savor ${me.version}`}
-                  {update && ` · ${update}`}
+                  {me.pairingId && desktop && ` · ${t('Pairing ID')} ${me.pairingId}`}
+                  {me.primaryRoot && ` · ${t('Primary client')} · ${me.primaryRoot}`}
+                  {!me.serverUpdate && ` · Savor ${me.version}`}
+                  {!app && update && ` · ${update}`}
                 </small>
               </div>
-              {desktop && (
+              {desktop && !desktop.appInfo && (
                 <button class="ghost small" title={t('Updates this app, not {host}', { host: me.host })} onClick={available ? installUpdate : checkUpdate}>
                   {available ? t('Install and restart') : t('Check for updates')}
                 </button>
               )}
             </div>
           )}
+          {!local && app && <div class="box row-item">
+            <div><b>{mac ? 'Mac' : t('This app')}</b><small class="muted">Savor {app.version}{update && ` · ${update}`}</small></div>
+            <button class="ghost small" disabled={updating} onClick={available ? installUpdate : checkUpdate}>
+              {available ? t('Install and restart') : mac ? t('Update Mac') : t('Check for updates')}
+            </button>
+          </div>}
+          {me.serverUpdate && <ServerUpdate me={me} />}
           {desktop?.computers ? <DesktopComputers /> : !local && loadProfile() && <Computers />}
           {local && <MyDevices me={me} projects={projects} />}
           {me.approver && <LetDeviceIn />}

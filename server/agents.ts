@@ -59,6 +59,7 @@ const ciTimers = new Map<string, NodeJS.Timeout>() // threads whose next look at
 
 export const isBusy = (tid: string) => busy.has(tid)
 export const anyBusy = () => busy.size > 0
+export const preparingOrCompacting = (tid: string) => preparing.has(tid) || compacting.has(tid)
 export const startedAt = (tid: string) => busy.get(tid)
 // An agent that acknowledged and ended its turn without a conclusion waits for the background processes its conversation owns.
 function awaitsBackground(p: Project, tid: string, procs = store.listProcs(p)) {

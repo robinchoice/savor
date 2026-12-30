@@ -1,15 +1,16 @@
 import { useEffect, useState } from 'preact/hooks'
 import { Download, Smartphone, Trash2, X } from 'lucide-preact'
-import { agentFor, api, desktop, formatDay, go, PROVIDER_NAMES, DEFAULT_PROVIDERS, useApi, useAgents, type ImportableSession, type Project, type Thread } from './api'
+import { agentFor, api, desktop, formatDay, go, PROVIDER_NAMES, DEFAULT_PROVIDERS, useApi, useAgents, type ImportableSession, type Me, type Project, type Thread } from './api'
 import { loadProfiles, pairThroughRelay, probePairing, switchProfile } from './transport'
 import { parsePairingLink, scanQrCode } from './native'
 import { TEMPLATES } from './templates'
 import { DesktopSwitch } from './Account'
-import { lang, plural, t } from './i18n'
+import { lang, plural, t, tx } from './i18n'
 
 const TINTS = ['#b5654a', '#8b6bc7', '#3f9a78', '#c59a3d', '#c8577a', '#4a9bb8', '#7a8794']
 
-export function Settings({ project }: { project: Project }) {
+export function Settings({ project, me }: { project: Project; me: Me }) {
+  const manage = me.origin === 'local' || (me.primaryRoot && project.path.startsWith(me.primaryRoot + '/'))
   const [draft, setDraft] = useState({ name: project.name, tint: project.tint, verbosity: project.verbosity, paused: project.paused, agent: project.agent, worktreeSetup: project.worktreeSetup, type: project.type ?? '' })
   const [role, setRole] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
@@ -33,8 +34,12 @@ export function Settings({ project }: { project: Project }) {
   }
   const remove = async () => {
     if (!confirm(t('Remove {name} from Savor? Files stay on disk.', { name: project.name }))) return
-    await api('DELETE', `/projects/${project.id}`)
-    go('/')
+    try {
+      await api('DELETE', `/projects/${project.id}` + (me.primaryRoot ? '?confirm=' + encodeURIComponent(project.path) : ''))
+      go('/')
+    } catch (e) {
+      setError(tx((e as Error).message))
+    }
   }
 
   return (
@@ -113,13 +118,13 @@ export function Settings({ project }: { project: Project }) {
           {saved && <span class="muted">{t('Saved.')}</span>}
           {error && <span class="error-text">{error}</span>}
           <span class="spacer" />
-          <button type="button" class="ghost danger" onClick={remove}>
+          {manage && <button type="button" class="ghost danger" onClick={remove}>
             {t('Remove project')}
-          </button>
+          </button>}
         </div>
       </form>
-      <MoveSection project={project} />
-      <ImportSection project={project} />
+      {manage && <MoveSection project={project} />}
+      {me.origin === 'local' && <ImportSection project={project} />}
     </div>
   )
 }
@@ -145,20 +150,20 @@ function MoveSection({ project }: { project: Project }) {
       setPlan(await api<MovePlan>('POST', `/projects/${project.id}/move`, { path: to, dryRun: true }))
     } catch (e) {
       setPlan(null)
-      setError((e as Error).message)
+      setError(tx((e as Error).message))
     }
   }
   const run = async () => {
     setBusy(true)
     try {
-      const moved = await api<Project>('POST', `/projects/${project.id}/move`, { path: plan!.to, link, force: plan!.processes.length > 0 })
+      const moved = await api<Project>('POST', `/projects/${project.id}/move`, { path: plan!.to, from: plan!.from, link, force: plan!.processes.length > 0 })
       if (plan!.leaves) return go('/')
       setDone(t('The project is now at {path}.', { path: moved.path }))
       setTarget(moved.path)
       setPlan(null)
       setError('')
     } catch (e) {
-      setError((e as Error).message)
+      setError(tx((e as Error).message))
     } finally {
       setBusy(false)
     }

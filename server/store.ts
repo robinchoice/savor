@@ -239,6 +239,7 @@ interface State {
   mcpToken: string
   projects: { id: string; path: string }[]
   devices: Device[]
+  primaryClient?: { id: string; root: string; grant: string }
   presets: Preset[]
   relay: { url: string | null; enabled: boolean }
   // Where paired devices reach this computer directly (LAN or VPN), when that is not PUBLIC_URL.

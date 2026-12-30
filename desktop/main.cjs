@@ -188,9 +188,8 @@ function openConnect(query = {}) {
 // Release builds carry app-update.yml pointing at GitHub Releases; AppImage, dmg and exe update themselves.
 const updater = () => (app.isPackaged && fs.existsSync(path.join(process.resourcesPath, 'app-update.yml')) ? require('electron-updater').autoUpdater : null)
 
-// What preload.cjs offers the UI (computers.access). This computer's page may ask for everything. Paired computers
-// and the connect page only for what doesn't touch this computer's files and programs: notifications, updates and
-// the computers. The page of a pairing link only learns and switches between the computers, it changes none.
+// Only this computer's page can open local files. Updates require the main frame of this computer
+// or a paired one. The connect page and pending pairing links cannot install updates.
 const senderOrigin = (e) => originOf(e.senderFrame.url)
 const accessOf = (origin) => access(state, origin, { local: LOCAL_ORIGIN, pending })
 const fromConnect = (e) => e.senderFrame.url.split('?')[0] === CONNECT_URL
@@ -227,23 +226,40 @@ ipcMain.on('show-path', (e, file) => {
   else shell.showItemInFolder(file)
 })
 ipcMain.handle('pick-folder', async (e) => (fromUi(e) ? ((await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'] })).filePaths[0] ?? null) : null))
-// The version of a release that finished downloading and waits to be installed.
+const updatePage = (e) => e.senderFrame && e.senderFrame === win?.webContents.mainFrame && !pending && showing &&
+  (fromUi(e) || (accessOf(senderOrigin(e)) === 'computer' && state.computers.some((c) => c.id === showing && originOf(c.url) === senderOrigin(e))))
+ipcMain.handle('app-info', (e) => updatePage(e) ? { platform: process.platform, version: app.getVersion() } : null)
 let ready = null
-ipcMain.handle('ready-update', (e) => (fromSavor(e) ? ready : null))
+ipcMain.handle('ready-update', (e) => (updatePage(e) ? ready : null))
 // Resolves to the newer version, which then downloads in the background, or to null when this one is current.
 let download = null
 ipcMain.handle('check-for-updates', async (e) => {
-  const autoUpdater = fromSavor(e) && updater()
-  const found = autoUpdater ? await checkForUpdate(autoUpdater, ready) : null
+  const autoUpdater = updatePage(e) && updater()
+  if (!autoUpdater || (!fromUi(e) && daemon)) throw new Error('App update unavailable')
+  autoUpdater.autoInstallOnAppQuit = autoUpdate()
+  const found = await checkForUpdate(autoUpdater, ready)
   if (!found) return null
   download = found.download
+  if (!fromUi(e)) await download
   return found.version
 })
-// Waits for the download, then replaces the app and starts it again without asking.
-ipcMain.handle('install-update', async (e) => {
-  if (!fromSavor(e) || !(ready || download)) return
+ipcMain.handle('install-update', async (e, version) => {
+  if (!updatePage(e) || !(ready || download)) throw new Error('No update ready')
+  const target = showing
   await download
+  if (!fromUi(e)) {
+    if (!ready || version !== ready || daemon) throw new Error('Use client-only mode and reopen Savor before updating.')
+    const de = app.getLocale().startsWith('de')
+    const result = await dialog.showMessageBox(win, {
+      type: 'question', buttons: de ? ['Abbrechen', 'App neu starten'] : ['Cancel', 'Restart app'], defaultId: 0, cancelId: 0,
+      message: de ? `Nur diese App auf Savor ${ready} aktualisieren und neu starten?` : `Update only this app to Savor ${ready} and restart it?`,
+    })
+    if (result.response !== 1) return false
+  }
+  if (!updatePage(e) || target !== showing || !ready || (version && version !== ready) || (!fromUi(e) && daemon)) throw new Error('Update target changed')
+  if (process.platform === 'darwin') updater().once('error', () => dialog.showErrorBox('Savor', app.getLocale().startsWith('de') ? 'Mac-Update fehlgeschlagen. Prüfe die installierte Version.' : 'Mac update failed. Check the installed version.'))
   updater().quitAndInstall(true, true)
+  return true
 })
 
 // ---- other computers ----
@@ -306,6 +322,7 @@ function openStart() {
 // offers to install it; otherwise it installs on the next quit. Switched off in the settings, only a
 // check from the UI downloads, and only its "Install and restart" installs.
 const autoUpdate = () => {
+  if (process.platform === 'darwin' && (!state.server || showing !== LOCAL)) return false
   try {
     return JSON.parse(fs.readFileSync(path.join(HOME, 'state.json'), 'utf8')).autoUpdate !== false
   } catch {
@@ -322,7 +339,7 @@ function watchUpdates() {
   })
   app.on('before-quit', () => (autoUpdater.autoInstallOnAppQuit = autoUpdate()))
   const check = () =>
-    autoUpdate() &&
+    (autoUpdater.autoInstallOnAppQuit = autoUpdate()) &&
     checkForUpdate(autoUpdater, ready)
       .then((found) => found?.download?.catch(() => {}))
       .catch(() => {})

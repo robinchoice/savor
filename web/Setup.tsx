@@ -7,7 +7,7 @@ import { recipe } from './recipes'
 import { setPrefs, usePrefs } from './prefs'
 import { STANDARD } from './Shortcuts'
 import { CODE, TEMPLATES } from './templates'
-import { lang, t } from './i18n'
+import { lang, t, tx } from './i18n'
 import { canSignIn, CloneRepo, GitHubRow, SignInFlow, useGitHub } from './SignIn'
 import { FORMATS, STYLES } from './Workspace'
 
@@ -142,8 +142,12 @@ export function AddProject({ me, setMe, onAdded }: { me: Me; setMe: (m: Me) => v
   const [editDir, setEditDir] = useState(false)
   const [path, setPath] = useState('')
   const [error, setError] = useState('')
-  const add = async (body: { path?: string; folder?: string; name?: string; create?: boolean; type?: string }) => {
+  const add = async (body: { path?: string; confirm?: string; folder?: string; name?: string; create?: boolean; type?: string }) => {
     try {
+      if (body.path && me.primaryRoot) {
+        if (!confirm(t('Open {path} on {host} in Savor?', { path: body.path, host: me.host }))) return
+        body.confirm = body.path
+      }
       const p = await api<Project>('POST', '/projects', body)
       if (body.create) setMe({ ...me, projectsDir: dir })
       // A project type brings its ROLE.md and workflows. Code starts with a conversation, the other types
@@ -169,7 +173,7 @@ export function AddProject({ me, setMe, onAdded }: { me: Me; setMe: (m: Me) => v
       onAdded()
       go(`/p/${p.id}`)
     } catch (err) {
-      setError((err as Error).message)
+      setError(tx((err as Error).message))
       // Such as a folder that exists: the name to change is on the first step.
       if (body.create) setStep('new')
     }
@@ -185,6 +189,10 @@ export function AddProject({ me, setMe, onAdded }: { me: Me; setMe: (m: Me) => v
   const toggleArea = (id: string) => setKontor({ ...kontor, areas: kontor.areas.includes(id) ? kontor.areas.filter((a) => a !== id) : [...kontor.areas, id] })
   // The desktop app has the system's folder dialog; a browser asks for the path.
   const openFolder = async () => {
+    if (me.primaryRoot) {
+      setPath(me.primaryRoot + '/')
+      return setStep('open')
+    }
     if (!desktop?.pickFolder) return setStep('open')
     const picked = await desktop.pickFolder()
     if (picked) add({ path: picked })
@@ -364,9 +372,9 @@ export function AddProject({ me, setMe, onAdded }: { me: Me; setMe: (m: Me) => v
               </button>
             )
           ) : (
-            me.origin === 'local' && (
+            (me.origin === 'local' || me.primaryRoot) && (
               <button class="ghost wide" onClick={openFolder}>
-                <Folder size={16} /> {t('Open any folder')}
+                <Folder size={16} /> {me.primaryRoot ? t('Open server folder') : t('Open any folder')}
               </button>
             )
           )}

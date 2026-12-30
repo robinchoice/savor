@@ -24,6 +24,7 @@ interface Term { id: string; projectId: string; cwd: string; pty: IPty | null; s
 interface Viewer { res: ServerResponse; device?: string; held?: object[] }
 
 const terms = new Map<string, Term>()
+export const hasShell = (pid?: string) => [...terms.values()].some((t) => t.pty && (!pid || t.projectId === pid))
 const viewers = new Map<string, Set<Viewer>>()
 // Folders that got their first terminal, so one closed there stays closed.
 const seeded = new Set<string>()

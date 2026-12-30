@@ -6,8 +6,9 @@ const { contextBridge, ipcRenderer } = require('electron')
 const local = ipcRenderer.sendSync('is-local')
 
 contextBridge.exposeInMainWorld('savorDesktop', {
+  appInfo: () => ipcRenderer.invoke('app-info'),
   checkForUpdates: () => ipcRenderer.invoke('check-for-updates'),
-  installUpdate: () => ipcRenderer.invoke('install-update'),
+  installUpdate: (version) => ipcRenderer.invoke('install-update', version),
   // Calls back with the version once a new release is downloaded and ready to install.
   onUpdateReady: (cb) => {
     ipcRenderer.on('update-ready', (_e, version) => cb(version))
