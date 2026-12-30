@@ -1,0 +1,27 @@
+#!/bin/bash
+set -eu
+sdk=${ANDROID_HOME:-"$HOME/Android/Sdk"}
+tools="$sdk/build-tools/36.0.0"
+lib="$sdk/platforms/android-36/android.jar"
+cat > AndroidManifest.xml <<'XML'
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.pleasance.preview">
+  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
+  <application android:theme="@android:style/Theme.Material.Light.NoActionBar">
+    <activity android:name=".MainActivity" android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>
+XML
+javac -proc:none --release 8 -classpath "$lib" -d . mobile/preview/android/MainActivity.java
+"$tools/d8" --min-api 26 --lib "$lib" org/pleasance/preview/*.class
+"$tools/aapt" package -M AndroidManifest.xml -I "$lib" -F unsigned.apk
+"$tools/aapt" add unsigned.apk classes.dex
+"$tools/zipalign" 4 unsigned.apk aligned.apk
+export SIGN_PASS
+SIGN_PASS=$(openssl rand -hex 24)
+keytool -genkeypair -keystore debug.p12 -storepass:env SIGN_PASS -keyalg RSA -alias preview -dname CN=Preview -validity 1
+"$tools/apksigner" sign --ks debug.p12 --ks-pass env:SIGN_PASS --out Preview.apk aligned.apk

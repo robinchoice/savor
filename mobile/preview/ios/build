@@ -1,0 +1,20 @@
+#!/bin/bash
+set -eu
+mkdir Preview.app
+xcrun --sdk iphonesimulator swiftc -parse-as-library -target "$(uname -m)-apple-ios18.0-simulator" \
+  -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" mobile/preview/ios/Preview.swift -o Preview.app/Preview
+cat > Preview.app/Info.plist <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>Preview</string>
+<key>CFBundleIdentifier</key><string>org.pleasance.preview</string>
+<key>CFBundleName</key><string>Preview</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>1.0</string>
+<key>MinimumOSVersion</key><string>18.0</string>
+<key>UILaunchScreen</key><dict/>
+<key>UIDeviceFamily</key><array><integer>1</integer></array>
+</dict></plist>
+PLIST
+codesign --force --sign - Preview.app

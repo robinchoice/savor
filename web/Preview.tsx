@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { ArrowLeft, ArrowRight, Crosshair, ExternalLink, Monitor, PanelLeftClose, PanelLeftOpen, RotateCw, Scan, Smartphone } from 'lucide-preact'
+import { MobilePreview } from './MobilePreview'
 import { api } from './api'
 import { setPrefs, usePrefs, type Device } from './prefs'
 import type { Picked } from './Composer'
@@ -18,6 +19,28 @@ const DEVICES: [Device, typeof Scan, string, string][] = [
 // Shows the same headless page the agent drives, drawn in the size of the space it gets here.
 // Mouse, keys, scrolling and the clipboard are forwarded to it.
 export function Preview({ base, url, onPick, narrow, chatHidden, onToggleChat }: { base: string; url: string | null; onPick: (p: Picked) => void; narrow: boolean; chatHidden: boolean; onToggleChat: () => void }) {
+  const key = 'savor-preview:' + base.split('/threads/')[0]
+  const [target, setTarget] = useState(() => localStorage.getItem(key) || 'web')
+  const bar = <>
+    {!narrow && (
+      <button type="button" class="icon-btn" title={chatHidden ? t('Show chat') : t('Hide chat')} onClick={onToggleChat}>
+        {chatHidden ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+      </button>
+    )}
+    <select aria-label={t('Preview target')} value={target} onChange={e => {
+      setTarget(e.currentTarget.value)
+      localStorage.setItem(key, e.currentTarget.value)
+    }}>
+      <option value="web">Web</option>
+      <option value="android">Android</option>
+      <option value="ios">iOS</option>
+    </select>
+  </>
+  if (target !== 'web') return <MobilePreview key={target} path={base + '/mobile/' + target} bar={bar} floating={!narrow && chatHidden} />
+  return <WebPreview {...{ base, url, onPick, narrow, bar }} />
+}
+
+function WebPreview({ base, url, onPick, narrow, bar }: { base: string; url: string | null; onPick: (p: Picked) => void; narrow: boolean; bar: preact.ComponentChildren }) {
   const [frame, setFrame] = useState<string | null>(null)
   const [address, setAddress] = useState(url ?? '')
   const [picking, setPicking] = useState(false)
@@ -166,11 +189,7 @@ export function Preview({ base, url, onPick, narrow, chatHidden, onToggleChat }:
   return (
     <div class="preview">
       <form class="preview-bar" onSubmit={open}>
-        {!narrow && (
-          <button type="button" class="icon-btn" title={chatHidden ? t('Show chat') : t('Hide chat')} onClick={onToggleChat}>
-            {chatHidden ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
-          </button>
-        )}
+        {bar}
         <button type="button" class="icon-btn" title={t('Back')} onClick={() => input({ type: 'back' })}>
           <ArrowLeft size={15} />
         </button>

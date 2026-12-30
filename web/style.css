@@ -593,6 +593,9 @@ main { flex: 1; min-height: 0; min-width: 0; overflow: hidden; }
 .stage { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--panel); position: relative; }
 .preview { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .preview-bar { display: flex; align-items: center; gap: 4px; padding: 8px 10px; }
+.preview-bar select { width: auto; padding: 5px 2px; font-size: 13px; }
+.native-screen { display: grid; place-items: center; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+.native-screen img { max-height: 100%; }
 .preview-bar input { padding: 5px 10px; font-size: 13px; flex: 1; min-width: 60px; margin: 0 4px; }
 .preview-bar .size { font-size: 11px; color: var(--faint); white-space: nowrap; font-variant-numeric: tabular-nums; margin-right: 4px; }
 .devices { display: flex; flex: none; gap: 2px; padding: 2px; border-radius: 9px; background: var(--card); margin-right: 4px; }

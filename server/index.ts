@@ -14,6 +14,7 @@ import * as agents from './agents.js'
 import * as astra from './astra.js'
 import * as chatgpt from './chatgpt.js'
 import * as fastlane from './fastlane.js'
+import * as mobile from './mobile-preview.js'
 import * as browser from './browser.js'
 import * as processes from './processes.js'
 import * as devices from './devices.js'
@@ -910,6 +911,33 @@ const terminalAllowed = (ctx: Ctx) => {
   if (ctx.auth.origin !== 'local' && !ctx.auth.device?.terminal)
     throw new Forbidden('The terminal is off for this device. Turn it on at your computer under Devices & remote access.')
 }
+const mobilePath = '/projects/:pid/threads/:tid/mobile/:target'
+function mobileSession(params: Params, ctx: Ctx) {
+  if (ctx.auth.origin !== 'local' && (!ctx.auth.device || ctx.auth.device.expiresAt)) throw new Forbidden('Pair this device permanently first.')
+  const p = project(params)
+  const thread = store.getThread(p, params.tid)
+  if (thread.id !== params.tid || !['android', 'ios'].includes(params.target)) throw new BadRequest('Invalid preview target.')
+  return { key: JSON.stringify([p.id, thread.id, params.target]), cwd: thread.worktree?.path ?? p.path }
+}
+route('GET', mobilePath, (params, _, ctx) => mobile.snapshot(mobileSession(params, ctx).key, ctx.query.get('after')))
+route('POST', mobilePath, (params, b, ctx) => {
+  const { key, cwd } = mobileSession(params, ctx)
+  try {
+    mobile.control(key, cwd, b)
+  } catch {
+    throw new BadRequest(b?.type === 'build' ? 'Check the preview host and source files.' : 'Preview unavailable or busy.')
+  }
+})
+route('POST', mobilePath + '/host', (params, b, ctx) => {
+  terminalAllowed(ctx)
+  const { key } = mobileSession(params, ctx)
+  try {
+    return mobile.exchange(key, ctx.auth.device?.id ?? 'local', b)
+  } catch {
+    throw new BadRequest('Check the preview host and source files.')
+  }
+})
+
 // Where a terminal can run: the project folder and its worktrees, each with the conversations in it.
 function terminalPlaces(p: store.Project) {
   const threads = store.listThreads(p)
