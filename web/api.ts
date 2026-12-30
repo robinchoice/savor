@@ -239,6 +239,7 @@ export interface Thread {
   ciWatch?: { sha: string } | null
   context?: { tokens: number; window: number | null } | null
   parentId?: string
+  unattended?: boolean
   inbox?: boolean
   routedFrom?: { projectId: string; threadId: string }
   fork?: { provider: string; sessionId: string | null }
@@ -338,7 +339,8 @@ export const desktop = (
   }
 ).savorDesktop
 
-export const PROVIDER_NAMES: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', pi: 'Pi', fx: 'fx' }
+export const PROVIDER_NAMES: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', pi: 'Pi', fx: 'fx', agy: 'Antigravity' }
+export const DEFAULT_PROVIDERS = Object.entries(PROVIDER_NAMES).filter(([id]) => id !== 'agy')
 
 // Installed agents, their models and modes: shared by every picker and fetched again after a minute, so
 // an agent installed or signed in since shows up with its models the next time a picker opens.
@@ -349,10 +351,10 @@ export function fetchAgents(refresh = false) {
 }
 
 // `again` fetches them again when it changes, like a picker opening.
-export function useAgents(again?: unknown) {
+export function useAgents(again?: unknown, manual = false) {
   const [agents, setAgents] = useState<ProviderInfo[]>()
   useEffect(() => void fetchAgents().then(setAgents, () => setAgents([])), [again])
-  return agents
+  return manual ? agents : agents?.filter(a => a.id !== 'agy')
 }
 
 // Claude Code describes its models as "Opus 5.5 · Best for …": the name with its version, then what it is for.

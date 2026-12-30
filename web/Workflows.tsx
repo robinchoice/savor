@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { ArrowLeft, Play, Plus, Clock, Link2, Pencil, Trash2, LayoutGrid, Sparkles, MessageSquare } from 'lucide-preact'
-import { api, duration, go, PROVIDER_NAMES, runTrigger, useAgents, useApi, type AgentConfig, type Project, type Run, type SavorEvent, type Thread, type Workflow } from './api'
+import { api, duration, go, DEFAULT_PROVIDERS, runTrigger, useAgents, useApi, type AgentConfig, type Project, type Run, type SavorEvent, type Thread, type Workflow } from './api'
 import { CATEGORIES, RECIPES, recipe, type Recipe } from './recipes'
 import { describeCron } from './cron'
 import { t, tx } from './i18n'
@@ -376,7 +376,7 @@ function WorkflowForm({ base, projectId, workflow, recipe, all }: { base: string
           }}
         >
           <option value="">{t('The project’s default agent')}</option>
-          {Object.entries(PROVIDER_NAMES).map(([id, name]) => {
+          {DEFAULT_PROVIDERS.map(([id, name]) => {
             const info = agents?.find((a) => a.id === id)
             return (
               <option key={id} value={id}>

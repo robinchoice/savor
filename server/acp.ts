@@ -1,7 +1,9 @@
-// OpenCode and fx over the Agent Client Protocol: one agent process per
+// OpenCode, fx and Antigravity over the Agent Client Protocol: one agent process per
 // conversation, prompts via session/prompt, progress via session/update, approvals via
 // session/request_permission.
 import { execFile, spawn } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import os from 'node:os'
 import fs from 'node:fs'
 import path from 'node:path'
 import readline from 'node:readline'
@@ -10,7 +12,7 @@ import type { PlanAgent, PlanStep, Thread } from './store.js'
 import { BIN, command, mcpUrl, VERSION } from './config.js'
 import { Rpc, RpcError, RpcTimeout, START_MS } from './jsonrpc.js'
 import { configKey, forkOf, rememberSession, sessionIdOf, STOPPED, summarize, systemPrompt, type Host, type Session, type TurnInput } from './session.js'
-import type { SkillInfo } from './providers.js'
+import type { ModelInfo, SkillInfo } from './providers.js'
 
 const MIME: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' }
 
@@ -69,6 +71,34 @@ export function acpCommand(projectId: string, threadId: string, mode = '', instr
   }
 }
 
+const AGY_ARGS = ['acp', '--disable-telemetry']
+const AGY_MODE = 'Antigravity did not confirm the requested model and default permissions.'
+const agyTokens = new Map<string, string>()
+
+export function validAgyToken(token: string | undefined, url: URL) {
+  return !!token && agyTokens.get(token) === url.search
+}
+
+function checkAgy(init: any) {
+  if (init.protocolVersion !== 1 || init.agentInfo?.name !== 'Antigravity ACP Server' ||
+      !init.agentCapabilities?.mcpCapabilities?.http || !init.agentCapabilities.loadSession)
+    throw new Error('Antigravity requires ACP v1 with HTTP MCP and session loading. Update agy.')
+}
+
+function agyError(e: Error) {
+  if (e instanceof RpcError && e.code === -32000) return 'Sign in locally with agy acp --login.'
+  if (e instanceof RpcTimeout) return 'Antigravity did not answer in time.'
+  if (e.message.startsWith('agent could not run')) return 'Install Antigravity CLI and put agy on PATH.'
+  if (e.message.startsWith('agent exited')) return 'Antigravity could not start. Check agy acp --help and sign in locally.'
+  return e instanceof RpcError && typeof e.data === 'string' ? `${e.message}: ${e.data}` : e.message
+}
+
+function agyChoices(options: any[]): ModelInfo[] {
+  const values = options?.find(o => o.id === 'model')?.options ?? []
+  return values.flatMap((o: any) => o.options ?? [o]).filter((o: any) => typeof o.value === 'string' && o.value)
+    .map((o: any) => ({ id: o.value, label: o.name || o.value }))
+}
+
 export class AcpSession implements Session {
   readonly config: string
   private rpc: Rpc
@@ -88,15 +118,20 @@ export class AcpSession implements Session {
   private stuck: (error: string) => void = () => {}
   // OpenCode's file with Savor's protocol for its system prompt, while its process runs.
   private readonly instructions?: string
-  private readonly fx: boolean
+  private readonly manual: boolean
+  private readonly agy: boolean
+  private readonly token = randomBytes(24).toString('hex')
 
   constructor(private host: Host, private thread: Thread) {
-    this.fx = thread.agent.provider === 'fx'
-    this.reviewer = !this.fx && thread.agent.permissionMode === 'auto'
+    this.agy = thread.agent.provider === 'agy'
+    this.manual = this.agy || thread.agent.provider === 'fx'
+    this.reviewer = !this.manual && thread.agent.permissionMode === 'auto'
     const { p } = host
     this.config = configKey(thread.agent)
     let cmd
-    if (this.fx) {
+    if (this.agy) {
+      cmd = { bin: BIN.agy, args: AGY_ARGS, env: {} }
+    } else if (this.manual) {
       cmd = { bin: BIN.fx, args: ['--no-additional-dirs', 'acp', '--ask', '--no-ultrafast'], env: {} }
     } else {
       this.instructions = path.join(store.HOME, 'prompts', `${thread.id}-${Date.now()}.md`)
@@ -106,13 +141,16 @@ export class AcpSession implements Session {
     }
     const child = spawn(...command(cmd.bin, cmd.args), { cwd: host.cwd, env: { ...process.env, ...cmd.env }, stdio: ['pipe', 'pipe', 'pipe'] })
     this.rpc = new Rpc(child, { notification: (m, params) => this.onNotification(m, params), request: (m, params) => this.onRequest(m, params) })
-    if (!this.fx) readline.createInterface({ input: child.stderr! }).on('line', (l) => {
+    if (!this.manual) readline.createInterface({ input: child.stderr! }).on('line', (l) => {
       const error = stuckOn(l, this.sessionId)
       if (error) this.stuck(error)
     })
     this.rpc.exited.then(({ code, signal }) => {
+      agyTokens.delete(this.token)
       if (this.instructions) fs.rmSync(this.instructions, { force: true })
-      host.closed(this.stopping || signal === 'SIGTERM' ? STOPPED : `${cmd.bin} exited with ${code}: ${this.rpc.stderrTail}`)
+      if (this.stopping || signal === 'SIGTERM') return host.closed(STOPPED)
+      if (!this.agy) return host.closed(`${cmd.bin} exited with ${code}: ${this.rpc.stderrTail}`)
+      host.closed(this.sessionId ? `Antigravity exited with ${signal ?? code}.` : agyError(new Error(code === null && !signal ? 'agent could not run' : 'agent exited')))
     })
     this.ready = this.init()
     // A process whose start failed or hangs goes, so the next input starts a new one.
@@ -128,28 +166,45 @@ export class AcpSession implements Session {
       clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
       clientInfo: { name: 'savor', version: VERSION },
     })
-    const mcpServers = [{ type: 'http', name: 'savor', url: mcpUrl(p.id, tid), headers: [{ name: 'Authorization', value: `Bearer ${store.state().mcpToken}` }] }]
+    if (this.agy) {
+      checkAgy(init)
+      if (this.stopping) return
+      agyTokens.set(this.token, new URL(mcpUrl(p.id, tid)).search)
+    }
+    const token = this.agy ? this.token : store.state().mcpToken
+    const mcpServers = [{ type: 'http', name: 'savor', url: mcpUrl(p.id, tid), headers: [{ name: 'Authorization', value: `Bearer ${token}` }] }]
     const sid = sessionIdOf(store.getThread(p, tid), a.provider)
-    if (this.fx) {
-      if (a.permissionMode !== 'ask' || init.agentInfo?.name !== 'fx' || !init.agentCapabilities?.mcpCapabilities?.http ||
-          !init.agentCapabilities.loadSession || !init.agentCapabilities.sessionCapabilities?.systemPrompt)
+    if (this.manual) {
+      if (!this.agy && (a.permissionMode !== 'ask' || init.agentInfo?.name !== 'fx' || !init.agentCapabilities?.mcpCapabilities?.http ||
+          !init.agentCapabilities.loadSession || !init.agentCapabilities.sessionCapabilities?.systemPrompt))
         throw new Error('fx requires ACP with HTTP MCP, session loading and approval prompts.')
       this.loading = true
       const params = { cwd: this.host.cwd, mcpServers }
       const session = sid ? await ask('session/load', { ...params, sessionId: sid })
-        : await ask('session/new', { ...params, systemPrompt: { mode: 'append', content: [{ type: 'text', text: systemPrompt(p, this.thread) }] } })
+        : await ask('session/new', this.agy ? params : { ...params, systemPrompt: { mode: 'append', content: [{ type: 'text', text: systemPrompt(p, this.thread) }] } })
       this.sessionId = sid || session.sessionId
       let options = session.configOptions
       const value = (id: string) => options?.find((o: any) => o.id === id)?.currentValue
-      if (!this.sessionId || value('mode') !== 'ask') throw new Error('fx did not confirm approval mode.')
-      for (const [configId, requested] of [['model', a.model], ['effort', a.reasoning]]) {
+      const set = async (configId: string, requested: string) => {
         if (requested && value(configId) !== requested)
           options = (await ask('session/set_config_option', { sessionId: this.sessionId, configId, value: requested })).configOptions
       }
-      if (value('mode') !== 'ask' || (a.model && value('model') !== a.model) || (a.reasoning && value('effort') !== a.reasoning))
-        throw new Error('fx did not confirm the requested permissions, model or effort.')
+      if (this.agy) {
+        if (!this.sessionId || a.permissionMode !== 'default' || !value('mode')) throw new Error(AGY_MODE)
+        if (!agyChoices(options).some(m => m.id === a.model)) throw new Error('Select an available Antigravity model.')
+        await set('mode', 'default')
+        if (value('mode') !== 'default') throw new Error(AGY_MODE)
+        await set('model', a.model)
+        if (value('mode') !== 'default' || value('model') !== a.model) throw new Error(AGY_MODE)
+      } else {
+        if (!this.sessionId || value('mode') !== 'ask') throw new Error('fx did not confirm approval mode.')
+        await set('model', a.model)
+        await set('effort', a.reasoning)
+        if (value('mode') !== 'ask' || (a.model && value('model') !== a.model) || (a.reasoning && value('effort') !== a.reasoning))
+          throw new Error('fx did not confirm the requested permissions, model or effort.')
+      }
       this.loading = false
-      rememberSession(p, tid, 'fx', this.sessionId)
+      rememberSession(p, tid, a.provider, this.sessionId)
       if (value('model')) this.host.model(value('model'))
       return
     }
@@ -184,48 +239,61 @@ export class AcpSession implements Session {
     const images64 = images.map(imageBlock)
     this.ready
       .then(() => {
-        if (this.fx && this.stopping) return
-        const text = !this.fx && input.startsWith('/') ? input : REMINDER + context + input
+        if (this.manual && this.stopping) return
+        const text = this.agy ? systemPrompt(this.host.p, this.thread) + '\n\n' + context + input : !this.manual && input.startsWith('/') ? input : REMINDER + context + input
         const stuck = new Promise<never>((_, reject) => (this.stuck = (error) => (this.interrupt(), reject(new Error(error)))))
         return Promise.race([this.rpc.request('session/prompt', { sessionId: this.sessionId, prompt: [{ type: 'text', text }, ...images64] }), stuck])
       })
       .finally(() => ((this.stuck = () => {}), this.reviews.forEach((done) => done())))
       .then((r) => {
-        if (this.fx && this.stopping) return
+        if (this.manual && this.stopping) return
         this.host.ended(r.stopReason === 'refusal' ? { error: 'The agent refused this request.' } : { text: r.stopReason === 'cancelled' ? '' : this.text })
       })
       .catch((e: Error) => {
+        if (this.agy && this.stopping) return this.host.closed(agyError(e))
+        if (this.agy) return this.host.ended({ error: agyError(e) })
         if (e instanceof RpcError && e.code === -32000 && /auth/i.test(e.message)) return this.host.ended({ error: `${e.message} Sign in with the agent's CLI first.` })
         const error = e instanceof RpcError && typeof e.data === 'string' ? `${e.message}: ${e.data}` : e.message
-        if (this.fx) return this.host.ended({ error })
+        if (this.manual) return this.host.ended({ error })
         // OpenCode does not tell when a usage limit resets.
         this.host.ended({ error, resetsAt: OPENCODE_LIMIT.test(error) ? Date.now() + GUESS_MS : null })
       })
   }
 
   interrupt() {
+    if (this.agy) return this.kill()
     if (this.sessionId) this.rpc.notify('session/cancel', { sessionId: this.sessionId })
-    if (this.fx) this.kill()
+    if (this.manual) this.kill()
   }
 
   end() {
+    agyTokens.delete(this.token)
     this.stopping = true
     this.rpc.end()
   }
 
   kill() {
+    if (this.agy && this.sessionId && !this.stopping) this.rpc.notify('session/cancel', { sessionId: this.sessionId })
+    agyTokens.delete(this.token)
     this.stopping = true
     this.rpc.kill()
   }
 
   private onNotification(method: string, params: any) {
-    if (method !== 'session/update' || this.loading || params?.sessionId !== this.sessionId) return
+    if (method !== 'session/update' || (this.agy && this.stopping) || this.loading || params?.sessionId !== this.sessionId) return
     const u = params.update
     const { activity } = this.host
     const kind = u.sessionUpdate
-    if (kind === 'agent_message_chunk') {
+    if (this.agy && (kind === 'config_option_update' || kind === 'current_mode_update')) {
+      const changed = kind === 'current_mode_update' ? u.currentModeId !== 'default'
+        : u.configOptions.some((o: any) => (o.id === 'model' && o.currentValue !== this.thread.agent.model) || (o.id === 'mode' && o.currentValue !== 'default'))
+      if (changed) {
+        this.kill()
+        this.host.closed(AGY_MODE)
+      }
+    } else if (kind === 'agent_message_chunk') {
       if (u.content?.type === 'text') this.text += u.content.text
-      if (this.fx && this.text) this.host.draft({ kind: 'conclusion', text: this.text, final: true })
+      if (this.manual && this.text) this.host.draft({ kind: 'conclusion', text: this.text, final: true })
       this.thinking = false
     } else if (kind === 'agent_thought_chunk') {
       if (!this.thinking) activity.instant('thinking', 'Thinking')
@@ -266,18 +334,18 @@ export class AcpSession implements Session {
 
   private async onRequest(method: string, params: any): Promise<unknown> {
     if (method === 'session/request_permission') {
-      if (this.fx && (this.loading || !this.sessionId || params.sessionId !== this.sessionId || this.stopping)) return { outcome: { outcome: 'cancelled' } }
+      if (this.manual && (this.loading || !this.sessionId || params.sessionId !== this.sessionId || this.stopping)) return { outcome: { outcome: 'cancelled' } }
       const offered = params.options ?? []
-      const choices = this.fx ? offered.filter((o: any) => ['allow_once', 'reject_once'].includes(o.kind)) : offered
+      const choices = this.manual ? offered.filter((o: any) => ['allow_once', 'reject_once'].includes(o.kind)) : offered
       const options = choices.map((o: any) => ({ id: o.optionId, label: o.name, kind: String(o.kind).startsWith('allow') ? 'allow' : 'deny' }))
-      if (this.fx && !options.some((o: any) => o.kind === 'deny')) return { outcome: { outcome: 'cancelled' } }
+      if (this.manual && !options.some((o: any) => o.kind === 'deny')) return { outcome: { outcome: 'cancelled' } }
       const call = params.toolCall ?? {}
       if (this.reviewer && (await this.reviewed(call.toolCallId))) return { outcome: { outcome: 'cancelled' } }
       const input = call.rawInput ?? call.content ?? ''
       const choice = await this.host.approve({
-        title: call.title ?? 'Allow this action?', detail: this.fx ? JSON.stringify(input, null, 2) : summarize(input), requiresTerminal: this.fx, options,
+        title: call.title ?? 'Allow this action?', detail: this.manual ? JSON.stringify(input, null, 2) : summarize(input), requiresTerminal: this.manual, options,
       })
-      if (this.fx && (this.stopping || !options.some((o: any) => o.id === choice))) return { outcome: { outcome: 'cancelled' } }
+      if (this.manual && (this.stopping || !options.some((o: any) => o.id === choice))) return { outcome: { outcome: 'cancelled' } }
       return { outcome: { outcome: 'selected', optionId: choice } }
     }
     throw new RpcError(`Savor does not provide ${method}.`, -32601)
@@ -317,19 +385,37 @@ export function stuckOn(line: string, sessionId: string) {
 const withEffort = (model: string, effort: string) => (model && effort ? `${model}/${effort}` : model)
 
 // A short agent process for a question outside a conversation. `ask` passes `onUpdate` a handler for its session/update notifications.
-async function oneShot<T>(cwd: string, ask: (rpc: Rpc, init: any, onUpdate: (fn: (u: any) => void) => void) => Promise<T>, timeout = 180_000) {
-  const cmd = acpCommand('', '')
+async function oneShot<T>(cwd: string, ask: (rpc: Rpc, init: any, onUpdate: (fn: (u: any) => void) => void) => Promise<T>, timeout = 180_000, cmd: { bin: string; args: string[] } = acpCommand('', '')) {
   const child = spawn(...command(cmd.bin, cmd.args), { cwd, env: process.env, stdio: ['pipe', 'pipe', 'pipe'] })
   let update = (_: any) => {}
   const rpc = new Rpc(child, { notification: (m, params) => m === 'session/update' && update(params.update), request: async () => ({ outcome: { outcome: 'cancelled' } }) })
   let timer: NodeJS.Timeout | undefined
-  const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error(`${cmd.bin} did not answer in time.`)), timeout)))
+  const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error(cmd.bin === BIN.agy ? 'Antigravity did not answer in time.' : `${cmd.bin} did not answer in time.`)), timeout)))
   try {
     const init = rpc.request('initialize', { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: 'savor', version: VERSION } })
     return await Promise.race([init.then((r) => ask(rpc, r, (fn) => (update = fn))), late])
   } finally {
     clearTimeout(timer)
     rpc.end()
+  }
+}
+
+// Ask for the account's model IDs outside any project, without MCP, permissions or a prompt.
+export async function agyModels() {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'savor-agy-'))
+  try {
+    return await oneShot(cwd, async (rpc, init) => {
+      checkAgy(init)
+      const session = await rpc.request('session/new', { cwd, mcpServers: [] })
+      const models = agyChoices(session.configOptions)
+      if (!models.length || !session.configOptions.some((o: any) => o.id === 'mode'))
+        throw new Error('Antigravity did not offer models and permission modes. Check agy models and update agy.')
+      return models
+    }, 30_000, { bin: BIN.agy, args: AGY_ARGS })
+  } catch (e) {
+    throw new Error(agyError(e as Error))
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true })
   }
 }
 

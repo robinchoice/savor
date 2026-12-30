@@ -671,7 +671,7 @@ function StartAnywhere({ projects, initial, autoFocus, importText }: { projects:
         )}
       </div>
       {imported && <p class="muted">{t('From your shortcut · review and send')}</p>}
-      <Composer key={project.id} project={project} agent={agent ?? project.agent} setAgent={setAgent} onSend={send} quick placeholder={automatic ? t('What needs doing? Projects are chosen automatically…') : t('Start a conversation in {name}…', { name: project.name })} autoFocus={autoFocus} importText={importText} onImport={consumeImport} />
+      <Composer automatic={automatic} key={project.id} project={project} agent={agent ?? project.agent} setAgent={setAgent} onSend={send} quick placeholder={automatic ? t('What needs doing? Projects are chosen automatically…') : t('Start a conversation in {name}…', { name: project.name })} autoFocus={autoFocus} importText={importText} onImport={consumeImport} />
     </div>
   )
 }

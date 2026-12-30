@@ -387,7 +387,7 @@ test('the agent list reports what is installed, signed in and offered', async ()
   assert.ok(by.codex.models.some((m) => m.id === 'fake-model' && m.efforts.includes('high')))
   assert.equal(by.codex.account, 'fake@codex.test')
   assert.deepEqual(by.opencode.models.map((m) => [m.id, m.efforts]), [['fake/model', ['low', 'high']], ['fake/other', []]])
-  assert.deepEqual(Object.keys(by), ['claude', 'codex', 'opencode', 'pi', 'fx'])
+  assert.deepEqual(Object.keys(by), ['claude', 'codex', 'opencode', 'pi', 'fx', 'agy'])
   for (const id of ['pi', 'fx']) {
     assert.equal(by[id].installed, true)
     assert.deepEqual(by[id].modes.map((m) => m.id), ['ask'])

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks'
 import { Download, Smartphone, Trash2, X } from 'lucide-preact'
-import { agentFor, api, desktop, formatDay, go, PROVIDER_NAMES, useApi, useAgents, type ImportableSession, type Project, type Thread } from './api'
+import { agentFor, api, desktop, formatDay, go, PROVIDER_NAMES, DEFAULT_PROVIDERS, useApi, useAgents, type ImportableSession, type Project, type Thread } from './api'
 import { loadProfiles, pairThroughRelay, probePairing, switchProfile } from './transport'
 import { parsePairingLink, scanQrCode } from './native'
 import { TEMPLATES } from './templates'
@@ -91,7 +91,7 @@ export function Settings({ project }: { project: Project }) {
                 set({ agent: agentFor(id, agents?.find((a) => a.id === id)) })
               }}
             >
-              {Object.entries(PROVIDER_NAMES).map(([id, name]) => {
+              {DEFAULT_PROVIDERS.map(([id, name]) => {
                 const info = agents?.find((a) => a.id === id)
                 return (
                   <option key={id} value={id}>

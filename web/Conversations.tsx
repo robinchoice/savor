@@ -1111,6 +1111,7 @@ export function ThreadView({ project, threadId, back, next, siblings, plain }: {
     <Composer
       project={project}
       threadId={threadId}
+      automatic={!!thread.workflow || thread.unattended || thread.inbox}
       agent={thread.agent}
       setAgent={setAgent}
       onSend={send}

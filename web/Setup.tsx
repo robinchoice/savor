@@ -391,7 +391,7 @@ export function SetupWizard({ me, setMe }: { me: Me; setMe: (m: Me) => void }) {
   const found = useAgents()
   const [rechecked, setRechecked] = useState<ProviderInfo[]>()
   const agents = rechecked ?? found
-  const recheck = async () => setRechecked(await fetchAgents(true))
+  const recheck = async () => setRechecked((await fetchAgents(true)).filter(a => a.id !== 'agy'))
   const [gh, reloadGh] = useGitHub(!!me.cloud)
   const steps = me.cloud ? CLOUD : DESKTOP
   const [step, setStep] = useState(0)

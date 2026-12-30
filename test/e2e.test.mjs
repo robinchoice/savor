@@ -248,6 +248,12 @@ test('changing provider or model selects automatic permissions on desktop and ph
       await page.locator('.ap-model').last().click()
       await until(async () => await automatic.getAttribute('aria-checked') === 'true')
     }
+    await page.locator('.ap-agent', { hasText: 'Antigravity' }).click()
+    await page.locator('.ap-model', { hasText: 'Gemini Neon' }).click()
+    assert.equal(await page.locator('.ap-model.selected b').innerText(), 'Gemini Neon')
+    assert.equal(await page.locator('.ap-model', { hasText: 'Default' }).count(), 0)
+    assert.equal(await page.getByRole('radio', { name: /Ask for approval/ }).getAttribute('aria-checked'), 'true')
+    assert.equal(await page.locator('.quick-btn').count(), 0)
     for (const name of ['Pi', 'fx']) {
       await page.locator('.ap-agent', { hasText: name }).click()
       const mode = page.getByRole('radiogroup', { name: 'Permissions', exact: true }).getByRole('radio')

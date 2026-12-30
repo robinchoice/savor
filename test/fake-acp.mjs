@@ -19,12 +19,13 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 
 const args = process.argv.slice(2)
+const agy = process.argv[1].endsWith('/agy')
 const fx = process.argv[1].endsWith('/fx')
 if (fx && args[0] === '--help') {
   console.log('fx acp')
   process.exit(0)
 }
-const log = (entry) => process.env.FAKE_AGENT_LOG && fs.appendFileSync(process.env.FAKE_AGENT_LOG, JSON.stringify({ agent: fx ? 'fx' : 'opencode', ...entry }) + '\n')
+const log = (entry) => process.env.FAKE_AGENT_LOG && fs.appendFileSync(process.env.FAKE_AGENT_LOG, JSON.stringify({ agent: agy ? 'agy' : fx ? 'fx' : 'opencode', ...entry }) + '\n')
 if (args[0] === '--version' || args[0] === 'models') log({ probe: args[0] })
 if (args[0] === '--version') {
   console.log('9.9.9')
@@ -66,6 +67,13 @@ let cancelled = false
 let model = ''
 const configOptions = [{ id: 'mode', currentValue: args.includes('--ask') ? 'ask' : 'full-access' }, { id: 'model', currentValue: 'default' }, { id: 'effort', currentValue: 'medium' }]
 
+if (agy) {
+  configOptions[0].currentValue = 'auto'
+  configOptions[1].options = [{ value: 'gemini-4-neon', name: 'Gemini Neon' }, { group: 'other', options: [
+    { value: 'fake/model', name: 'Fake model' }, { value: 'fake/unsafe', name: 'Unsafe' }, { value: 'unsupported', name: 'Unsupported' }
+  ] }]
+}
+
 async function prompt(params, reply) {
   cancelled = false
   const text = params.prompt.find((p) => p.type === 'text')?.text ?? ''
@@ -74,6 +82,17 @@ async function prompt(params, reply) {
   // What the prompt carried of Savor's protocol: the full text on a session's first prompt and after a
   // compaction, the one-line reminder on every other one.
   if (input) log({ prompt: { input, protocol: text.startsWith('You are running inside Savor'), reminder: text.includes('Savor reminder') } })
+  if (agy) {
+    if (configOptions[0].currentValue !== 'default' || !text.startsWith('You are running inside Savor')) process.exit(2)
+    if (input === 'model drift') {
+      notify('session/update', { sessionId, update: { sessionUpdate: 'config_option_update', configOptions: [{ id: 'model', currentValue: 'unexpected' }] } })
+      return
+    }
+    const other = new URL(mcp.url)
+    other.searchParams.set('thread', 'another-thread')
+    const response = await fetch(other, { headers: Object.fromEntries(mcp.headers.map(h => [h.name, h.value])) })
+    if (response.status !== 401) process.exit(3)
+  }
   if (input.startsWith('invalid:')) {
     process.stderr.write(`timestamp=${new Date().toISOString()} level=ERROR run=1 message="stream error" providerID=fake modelID=${model || 'fake/model'} session.id=${params.sessionId} error.error="AI_APICallError: Invalid credential"\n`)
     return process.exit(1)
@@ -82,8 +101,8 @@ async function prompt(params, reply) {
   notify('session/update', { sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'call1', status: 'completed' } })
   notify('session/update', { sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'call3', title: 'ls -la', kind: 'execute', rawInput: { command: 'ls -la' } } })
   notify('session/update', { sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'call3', status: 'completed' } })
-  if (fx && input === 'wait') {
-    notify('session/update', { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'fx draft' } } })
+  if ((fx || agy) && input === 'wait') {
+    notify('session/update', { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: agy ? 'agy draft' : 'fx draft' } } })
     return
   }
   let answer
@@ -111,7 +130,7 @@ async function prompt(params, reply) {
       toolCall: { toolCallId: 'call2', title: 'Run rm -rf build', kind: 'execute', status: 'pending', rawInput: { command: 'rm -rf build' } },
       options: [
         { optionId: 'allow_once', name: 'Allow once', kind: 'allow_once' },
-        ...(fx ? [{ optionId: 'always', name: 'Always', kind: 'allow_always' }] : []),
+        ...(fx || agy ? [{ optionId: 'always', name: 'Always', kind: 'allow_always' }] : []),
         { optionId: 'reject_once', name: 'Reject', kind: 'reject_once' },
       ],
     })
@@ -157,6 +176,13 @@ rl.on('line', (line) => {
   const msg = JSON.parse(line)
   if (msg.id !== undefined && waiting.has(msg.id)) return waiting.get(msg.id)(msg.result)
   const reply = (result) => out({ jsonrpc: '2.0', id: msg.id, result })
+  if (agy && ['session/new', 'session/load'].includes(msg.method)) {
+    if (args.join(' ') !== 'acp --disable-telemetry' || msg.params.cwd !== process.cwd()) process.exit(2)
+    if (fs.existsSync('signed-out')) return out({ jsonrpc: '2.0', id: msg.id, error: { code: -32000, message: 'Authentication required' } })
+    if (msg.method === 'session/load') log({ resumed: msg.params.sessionId })
+    mcp = msg.params.mcpServers.find(s => s.type === 'http' && s.name === 'savor')
+    return reply({ sessionId, configOptions })
+  }
   if (fx && ['session/new', 'session/load'].includes(msg.method)) {
     if (msg.method === 'session/new' && (msg.params.systemPrompt.mode !== 'append' || !msg.params.systemPrompt.content[0].text.includes('inside Savor'))) process.exit(2)
     if (msg.method === 'session/load') log({ resumed: msg.params.sessionId })
@@ -172,7 +198,7 @@ rl.on('line', (line) => {
       return reply({ configOptions })
     }
     case 'initialize':
-      return reply({ protocolVersion: 1, agentInfo: { name: fx ? 'fx' : 'opencode' }, agentCapabilities: { loadSession: true, mcpCapabilities: { http: true }, promptCapabilities: { image: true }, sessionCapabilities: { fork: {}, systemPrompt: {} } }, authMethods: [] })
+      return reply({ protocolVersion: 1, agentInfo: { name: agy ? 'Antigravity ACP Server' : fx ? 'fx' : 'opencode' }, agentCapabilities: { loadSession: true, mcpCapabilities: { http: !agy || !fs.existsSync('no-http') }, promptCapabilities: { image: true }, sessionCapabilities: { fork: {}, systemPrompt: {} } }, authMethods: [] })
     case 'session/new':
       mcp = msg.params.mcpServers.find((s) => s.name === 'savor')
       reply({ sessionId, modes: { currentModeId: 'build', availableModes: [{ id: 'build', name: 'Build' }, { id: 'plan', name: 'Plan' }] } })

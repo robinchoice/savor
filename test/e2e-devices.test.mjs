@@ -438,7 +438,7 @@ test("a paired device without the terminal can't change what runs commands witho
   fs.mkdirSync(path.join(PROJECT, '.claude'), { recursive: true })
   fs.symlinkSync('.git', path.join(PROJECT, 'git-link'))
   fs.symlinkSync(TMP, path.join(PROJECT, 'outside'))
-  for (const file of ['.git/config', '.GIT/config', 'git-link/config', '.claude/settings.json', '.pi/extensions/test.js', '.fx/settings.json', '.mcp.json', 'outside/escaped']) {
+  for (const file of ['.git/config', '.GIT/config', 'git-link/config', '.claude/settings.json', '.pi/extensions/test.js', '.fx/settings.json', '.agents/hooks.json', '.mcp.json', 'outside/escaped']) {
     assert.equal((await put(file, device)).status, 403, file)
   }
   assert.equal(fs.readFileSync(path.join(PROJECT, '.git/config'), 'utf8'), config)

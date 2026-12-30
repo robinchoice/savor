@@ -100,13 +100,18 @@ export const STATIC: Record<Provider, Static> = {
     modes: [{ id: 'ask', label: 'Ask for approval', detail: 'Ask before actions that fx has not already authorized.' }],
     defaultMode: 'ask', fast: false, ultracode: false, signIn: 'fx login',
   },
+  agy: {
+    id: 'agy', name: 'Antigravity', models: [], efforts: [], defaultEffort: '',
+    modes: [{ id: 'default', label: 'Ask for approval', detail: 'Ask before edits and commands unless CLI rules already allow or deny them.' }],
+    defaultMode: 'default', fast: false, ultracode: false, signIn: 'agy acp --login',
+  },
 }
 
 export const isUnsafe = (provider: string, mode: string) => !!STATIC[provider as Provider]?.modes.find((m) => m.id === mode)?.unsafe
 
 // Applies a partial change to agent settings. A switch to another provider starts from that
 // provider's defaults for whatever the change leaves out, since modes and efforts differ per provider.
-export function mergeAgent(current: AgentConfig, patch: Partial<AgentConfig>): AgentConfig {
+export function mergeAgent(current: AgentConfig, patch: Partial<AgentConfig>, manual = false): AgentConfig {
   const next = { ...current, ...patch }
   const info = STATIC[next.provider]
   if (!info) throw new Error(`Unknown agent ${next.provider}.`)
@@ -118,6 +123,11 @@ export function mergeAgent(current: AgentConfig, patch: Partial<AgentConfig>): A
     if (patch.ultracode === undefined) next.ultracode = false
   }
   if (!info.modes.some((m) => m.id === next.permissionMode)) throw new Error(`${info.name} has no permission mode ${next.permissionMode}.`)
+  if (next.provider === 'agy') {
+    if (!manual) throw new Error('Choose Antigravity manually in a conversation.')
+    if (typeof next.model !== 'string' || !next.model.trim() || next.reasoning || next.fast || next.ultracode)
+      throw new Error('Select an available Antigravity model.')
+  }
   return upgradeAgent(next)
 }
 
@@ -151,6 +161,8 @@ export async function probeOptional(id: 'pi' | 'fx'): Promise<Probe> {
 const probes: Record<Provider, () => Promise<Probe>> = {
   pi: () => probeOptional('pi'),
   fx: () => probeOptional('fx'),
+  // Starting agy can load hooks. Only open a session when the user selects it.
+  agy: async () => ({ installed: !!stamp(BIN.agy), version: null, signedIn: null, account: null }),
   async claude() {
     const v = await run(BIN.claude, ['--version'])
     if (v.missing) return { installed: false, version: null, signedIn: null, account: null }

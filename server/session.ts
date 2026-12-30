@@ -111,7 +111,7 @@ export const sessionIdOf = (thread: Thread, provider: Provider) => thread.agentS
 // conversation cannot have moved on.
 export function forkOf(p: Project, thread: Thread, provider: Provider) {
   const fork = thread.fork
-  if (provider === 'pi' || provider === 'fx') return undefined
+  if (provider === 'pi' || provider === 'fx' || provider === 'agy') return undefined
   if (!fork?.sessionId || fork.provider !== provider || sessionIdOf(thread, provider)) return undefined
   const now = store.readMessages(p, thread.parentId!).length
   return now === 0 || now === fork.messages ? fork.sessionId : undefined

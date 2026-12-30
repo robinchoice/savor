@@ -7,8 +7,13 @@ import path from 'node:path'
 
 const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'savor-acp-'))
 process.env.SAVOR_HOME = HOME
-const { acpCommand, stuckOn, todoSteps } = await import('../server/acp.ts')
+process.env.SAVOR_AGY_BIN = path.join(HOME, 'missing-agy')
+const { acpCommand, agyModels, stuckOn, todoSteps } = await import('../server/acp.ts')
 after(() => fs.rmSync(HOME, { recursive: true, force: true }))
+
+test('Antigravity explains how to install the missing CLI', async () => {
+  await assert.rejects(agyModels(), /Install Antigravity CLI.*PATH/)
+})
 
 test('retired provider settings migrate without losing conversations or widening permissions', async () => {
   const store = await import('../server/store.ts')

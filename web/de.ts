@@ -1160,6 +1160,17 @@ const de: Record<string, string> = {
   'Pi could not resume this session.': 'Pi konnte diese Sitzung nicht fortsetzen.',
   'Choose a model in Pi first.': 'Wähle zuerst ein Modell in Pi.',
   'Pi did not accept the requested model or effort.': 'Pi hat das Modell oder die Denkstufe nicht übernommen.',
+  'Antigravity did not answer in time.': 'Antigravity hat nicht rechtzeitig geantwortet.',
+  'Loading Antigravity models…': 'Antigravity-Modelle werden geladen…',
+  'Ask before edits and commands unless CLI rules already allow or deny them.': 'Fragt vor Änderungen und Befehlen, sofern CLI-Regeln sie nicht schon erlauben oder verbieten.',
+  'Choose Antigravity manually in a conversation.': 'Wähle Antigravity manuell in einem Gespräch.',
+  'Select an available Antigravity model.': 'Wähle ein verfügbares Antigravity-Modell.',
+  'Antigravity did not confirm the requested model and default permissions.': 'Antigravity hat das gewählte Modell und die Standardfreigaben nicht bestätigt.',
+  'Antigravity requires ACP v1 with HTTP MCP and session loading. Update agy.': 'Antigravity braucht ACP v1 mit HTTP-MCP und Sitzungswiederaufnahme. Aktualisiere agy.',
+  'Sign in locally with agy acp --login.': 'Melde dich lokal mit agy acp --login an.',
+  'Install Antigravity CLI and put agy on PATH.': 'Installiere die Antigravity CLI und füge agy zum PATH hinzu.',
+  'Antigravity could not start. Check agy acp --help and sign in locally.': 'Antigravity konnte nicht starten. Prüfe agy acp --help und melde dich lokal an.',
+  'Antigravity did not offer models and permission modes. Check agy models and update agy.': 'Antigravity bietet keine Modelle oder Freigabemodi an. Prüfe agy models und aktualisiere agy.',
   'fx did not confirm approval mode.': 'fx hat den Freigabemodus nicht bestätigt.',
   'fx did not confirm the requested permissions, model or effort.': 'fx hat die Berechtigungen, das Modell oder die Denkstufe nicht bestätigt.',
   'fx requires ACP with HTTP MCP, session loading and approval prompts.': 'fx braucht ACP mit HTTP-MCP, Sitzungswiederaufnahme und Freigabeabfragen.',
@@ -1283,6 +1294,7 @@ const de: Record<string, string> = {
 
 // Texts from the daemon with values in them: the English pattern, then the German text with $1, $2….
 export const patterns: [RegExp, string][] = [
+  [/^Antigravity exited with (\S+)\.$/, 'Antigravity wurde mit $1 beendet.'],
   [/^doi\.org has no BibTeX for (.+)\.$/, 'doi.org hat keinen BibTeX-Eintrag für $1.'],
   [/^(.+) is not a PDF\.$/, '$1 ist kein PDF.'],
   [/^Savor adds sources only to a BibTeX file, and this project uses (.+)\.$/, 'Savor fügt Quellen nur in eine BibTeX-Datei ein, dieses Projekt nutzt $1.'],

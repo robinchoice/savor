@@ -1,6 +1,6 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { ArrowRight, ArrowUp, AtSign, CornerDownRight, Bookmark, Check, ChevronDown, Download, FileText, FolderGit2, GitBranch, ListPlus, MessageSquare, Mic, Paperclip, Plus, RotateCw, ShieldAlert, Sparkles, Split, Square, Workflow as WorkflowIcon, X, Zap, Crosshair, BookOpen, Rabbit } from 'lucide-preact'
-import { agentFor, api, returnSends, agentSummary, attachmentFromFile, describeModel, effortLabel, modelName, PROVIDER_NAMES, useAgents, useApi, type AgentConfig, type Attachment, type Doc, type Project, type ProviderInfo, type Preset, type Skill, type Workflow } from './api'
+import { agentFor, api, returnSends, agentSummary, attachmentFromFile, describeModel, effortLabel, modelName, PROVIDER_NAMES, useAgents, useApi, DEFAULT_PROVIDERS, type ModelInfo, type AgentConfig, type Attachment, type Doc, type Project, type ProviderInfo, type Preset, type Skill, type Workflow } from './api'
 import { ProviderIcon } from './Conversations'
 import { useShortcut } from './Shortcuts'
 import { megabytes, ModelMissing, NothingHeard, record, type Recording, type VoiceModels } from './voice'
@@ -20,6 +20,7 @@ interface Props {
   onSend: (text: string, attachments: Attachment[], opts?: { fast: true; astra?: boolean }) => Promise<void> | void
   // Offers the fast lane: a quick answer from a fast model without tools, which passes on what needs the agent.
   quick?: boolean
+  automatic?: boolean
   // While the agent works: send into its running turn instead of queueing.
   onSteer?: (text: string, attachments: Attachment[]) => Promise<void>
   busy?: boolean
@@ -113,7 +114,8 @@ export function Composer(props: Props) {
   useShortcut('composer', () => ref.current?.focus())
   const fileRef = useRef<HTMLInputElement>(null)
   const composerRef = useRef<HTMLDivElement>(null)
-  const agents = useAgents(popover)
+  const agy = props.agent.provider === 'agy'
+  const agents = useAgents(popover, !props.automatic && !props.fanout)
   const info = agents?.find((a) => a.id === props.agent.provider)
 
   // The skills of the chosen agent are fetched up front, so "/" opens the list right away.
@@ -196,7 +198,7 @@ export function Composer(props: Props) {
   // The fast lane stays chosen on this device, until it is switched off again.
   const [quickOn, setQuickState] = useState(() => localStorage.getItem('savor-quick') === '1')
   const setQuick = (on: boolean) => (on ? localStorage.setItem('savor-quick', '1') : localStorage.removeItem('savor-quick'), setQuickState(on))
-  const quick = !!props.quick && quickOn && !fanout && !answers
+  const quick = !agy && !!props.quick && quickOn && !fanout && !answers
   const [astra, selectAstra] = useState(() => localStorage.getItem('savor-quick-astra') === '1')
   const queues = props.busy && !quick
   // A side question (/btw) is answered next to the conversation, also while the agent works, and stays out of it.
@@ -520,7 +522,7 @@ export function Composer(props: Props) {
                     <small>{t('Documents, workflows and files')}</small>
                   </span>
                 </button>
-                {props.setFanout && (
+                {props.setFanout && !agy && (
                   <button class={fanout ? 'selected' : ''} onClick={() => (setFanout(fanout ? null : [props.agent]), setPopover(null))}>
                     <Split size={15} />
                     <span>
@@ -542,7 +544,7 @@ export function Composer(props: Props) {
             </div>
           )}
           {!fanout && <BranchPicker project={props.project} threadId={props.threadId} worktree={props.worktree} setWorktree={props.setWorktree} open={popover === 'branch'} toggle={() => setPopover(popover === 'branch' ? null : 'branch')} />}
-          {props.quick && !fanout && !answers && (
+          {!agy && props.quick && !fanout && !answers && (
             <button class={`quick-btn ${quick ? 'on' : ''}`} aria-pressed={quick} title={t('Quick answer: a fast model without tools answers right away and passes the question to the agent when it needs the project')} onClick={() => setQuick(!quickOn)}>
               <Rabbit size={15} /> <span>{t('Quick')}</span>
             </button>
@@ -840,7 +842,19 @@ export function AgentMenu({ agent, agents, setAgent, close, settings }: { settin
     addEventListener('resize', place)
     return () => { observer.disconnect(); removeEventListener('resize', place) }
   }, [])
-  const info = agents.find((a) => a.id === agent.provider)
+  const [browsingAgy, browse] = useState(false)
+  const agy = browsingAgy || agent.provider === 'agy'
+  const [available, setAvailable] = useState<ModelInfo[]>()
+  const [failure, setFailure] = useState('')
+  useEffect(() => {
+    if (!agy) return
+    let current = true
+    setAvailable(undefined)
+    setFailure('')
+    api<ModelInfo[]>('POST', '/agents/agy', {}).then(models => current && setAvailable(models), e => current && setFailure(e.message))
+    return () => { current = false }
+  }, [agy])
+  const info = agents.find((a) => a.id === (agy ? 'agy' : agent.provider))
   const usage = useUsage()
   const modelOnly = settings === 'remote'
   const [presets] = useApi<Preset[]>(modelOnly ? null : '/presets', (e) => e.type === 'presets')
@@ -849,13 +863,20 @@ export function AgentMenu({ agent, agents, setAgent, close, settings }: { settin
   const set = (patch: Partial<AgentConfig>) => setAgent({ ...agent, ...patch })
   const automaticMode = settings ? agent.permissionMode : info?.modes.find((m) => m.id === 'auto' || m.id === 'auto-review')?.id ?? agent.permissionMode
   const pickModel = (model: string) => {
+    if (agy) {
+      browse(false)
+      return setAgent({ ...agentFor('agy', info), model })
+    }
     set({ model, permissionMode: automaticMode })
     if (settings) close()
   }
-  const choose = (p: ProviderInfo) => set(agentFor(p.id, p))
+  const choose = (p: ProviderInfo) => {
+    browse(p.id === 'agy' && agent.provider !== 'agy')
+    if (p.id !== 'agy' && agent.provider !== p.id) set(agentFor(p.id, p))
+  }
   const efforts = effortsOf(agent, info)
-  const models = info?.models ?? []
-  const listed = [...(models.some((m) => m.id === '') ? [] : [{ id: '', label: t('Default'), detail: t('{name}’s own default', { name: info?.name ?? t('The agent') }) }]), ...(agent.model && !models.some((m) => m.id === agent.model) ? [{ id: agent.model, label: agent.model }] : []), ...models]
+  const models = agy ? available ?? [] : info?.models ?? []
+  const listed = agy ? models : [...(models.some((m) => m.id === '') ? [] : [{ id: '', label: t('Default'), detail: t('{name}’s own default', { name: info?.name ?? t('The agent') }) }]), ...(agent.model && !models.some((m) => m.id === agent.model) ? [{ id: agent.model, label: agent.model }] : []), ...models]
   const savePreset = async () => {
     try {
       await api('POST', '/presets', { name: presetName, agent })
@@ -867,7 +888,7 @@ export function AgentMenu({ agent, agents, setAgent, close, settings }: { settin
   }
   const status = (p: ProviderInfo) => (!p.installed ? t('Not installed') : p.signedIn === false ? `${t('Sign in:')} ${p.signIn}` : p.account ?? p.version ?? '')
   // Phones have no status bar and no tooltips: the pane lists every limit of the chosen agent there.
-  const selectedUsage = usage.find((u) => u.provider === agent.provider)
+  const selectedUsage = usage.find((u) => u.provider === info?.id)
   // The weekly limit says the most about what is left, the others show in the tooltip.
   const limit = (id: string) => {
     const u = usage.find((u) => u.provider === id)
@@ -886,10 +907,10 @@ export function AgentMenu({ agent, agents, setAgent, close, settings }: { settin
           </button>
         </div>
         <div class="ap-rail">
-          {(agents.length ? agents : Object.entries(PROVIDER_NAMES).map(([id, name]) => ({ id, name }) as ProviderInfo)).map((p) => {
+          {(agents.length ? agents : DEFAULT_PROVIDERS.map(([id, name]) => ({ id, name }) as ProviderInfo)).map((p) => {
             const l = limit(p.id)
             return (
-              <button key={p.id} class={`ap-agent ${agent.provider === p.id ? 'selected' : ''} ${p.modes && (!p.installed || p.signedIn === false) ? 'off' : ''}`} title={l?.all ?? status(p)} onClick={() => agent.provider !== p.id && (p.modes ? choose(p) : set({ provider: p.id, model: '' }))}>
+              <button key={p.id} class={`ap-agent ${info?.id === p.id ? 'selected' : ''} ${p.modes && (!p.installed || p.signedIn === false) ? 'off' : ''}`} title={l?.all ?? status(p)} onClick={() => p.modes ? choose(p) : agent.provider !== p.id && set({ provider: p.id, model: '' })}>
                 <ProviderIcon provider={p.id} size={16} />
                 <span>
                   {p.name}
@@ -912,12 +933,12 @@ export function AgentMenu({ agent, agents, setAgent, close, settings }: { settin
             </div>
           )}
           <div class="menu-label">{t('Model')}</div>
-          {models.length ? (
+          {agy && !models.length ? <p class="muted">{failure ? tx(failure) : t('Loading Antigravity models…')}</p> : models.length ? (
             <div class="ap-models">
               {listed.map((m) => {
                 const { name, detail } = describeModel(m)
                 return (
-                  <button key={m.id} class={`ap-model ${agent.model === m.id ? 'selected' : ''}`} onClick={() => pickModel(m.id)}>
+                  <button key={m.id} class={`ap-model ${!browsingAgy && agent.model === m.id ? 'selected' : ''}`} onClick={() => pickModel(m.id)}>
                     <b>
                       {m.id === '' ? t('Default') : name}
                       {m.id === '' && name !== m.label && <span class="ap-tag">{name}</span>}
@@ -978,7 +999,7 @@ export function AgentMenu({ agent, agents, setAgent, close, settings }: { settin
               </span>
             </button>
           )}
-          {!modelOnly && info?.modes.length ? (
+          {!browsingAgy && !modelOnly && info?.modes.length ? (
             <>
               <div class="menu-label">{t('Permissions')}</div>
               <div role="radiogroup" aria-label={t('Permissions')}>
@@ -996,7 +1017,7 @@ export function AgentMenu({ agent, agents, setAgent, close, settings }: { settin
             </>
           ) : null}
         </div>
-        {!modelOnly && <div class="ap-foot">
+        {!modelOnly && !agy && <div class="ap-foot">
           {presets?.map((p) => (
             <span key={p.id} class={`ap-preset ${JSON.stringify(p.agent) === JSON.stringify(agent) ? 'selected' : ''}`}>
               <button title={`${PROVIDER_NAMES[p.agent.provider] ?? p.agent.provider} · ${agentSummary(p.agent, agents.find((a) => a.id === p.agent.provider))}`} onClick={() => setAgent(p.agent)}>
