@@ -7,6 +7,8 @@
 // - "answer: <text>" → a commentary, then "Codex answer: <text>" as its final message without a conclusion, streamed; its
 //   second half waits for the test's release file
 // - "slow: <text>" → waits for the test's release file, then "Codex echo: <text>" plus what turn/steer added meanwhile
+// - With FAKE_CODEX_EPHEMERAL each process starts empty. "publish: blind" and "publish: check" retry
+//   a local push (unconditionally or after reading the destination) and the same Savor update.
 // - "open-page: <url>" → an MCP server asks through a URL elicitation to open that page, then "Codex page: <action>"
 // - "fill-form: <message>" → an MCP server asks through a form elicitation for a name and a color, then "Codex form: <action> <content>"
 // - a skill item in the input → "Codex skill: <name> from <path>"
@@ -23,6 +25,8 @@
 // While the test's hang file exists it never answers initialize, like an app-server that hangs at its start, and while
 // its hang-resume file exists it never answers thread/resume.
 import fs from 'node:fs'
+import path from 'node:path'
+import { execFileSync } from 'node:child_process'
 import readline from 'node:readline'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
@@ -49,17 +53,20 @@ const serverRequest = (method, params) =>
   })
 
 let client = null
-async function conclude(text, tool = 'send_conclusion_message') {
+async function call(name, args) {
   if (!mcpUrl) return
   client ??= await (async () => {
     const c = new Client({ name: 'fake-codex', version: '1' })
     await c.connect(new StreamableHTTPClientTransport(new URL(mcpUrl), { requestInit: { headers: { authorization: `Bearer ${token}` } } }))
     return c
   })()
-  await client.callTool({ name: tool, arguments: { text, ...(tool === 'send_acknowledgement_message' && { summary: 'Work on the request.' }) } })
+  return client.callTool({ name, arguments: args })
 }
 
+const conclude = (text, tool = 'send_conclusion_message') => call(tool, { text, ...(tool === 'send_acknowledgement_message' && { summary: 'Work on the request.' }) })
+
 let threadId = 'fake-codex-thread'
+let cwd
 let turnId = null
 let added = []
 const released = async (input) => {
@@ -85,7 +92,24 @@ async function runTurn(params) {
   if (input.startsWith('forget:') && !text.includes('without send_conclusion_message')) return forgetTurn(turn, input)
   const skill = params.input.find((i) => i.type === 'skill')
   let reply
-  if (skill) {
+  if (process.env.FAKE_CODEX_EPHEMERAL && input.startsWith('publish: ')) {
+    const restarted = text.includes('Savor was restarted')
+    const file = path.join(cwd, 'publication.json')
+    const target = path.join(cwd, 'target.git')
+    const git = (...args) => execFileSync('git', args, {
+      cwd, encoding: 'utf8', env: { ...process.env, GIT_ALLOW_PROTOCOL: 'file', GIT_TRACE2_EVENT: path.join(cwd, 'git.jsonl') },
+    }).trim()
+    if (!restarted) {
+      await conclude('Publishing.', 'send_acknowledgement_message')
+      fs.writeFileSync(file, JSON.stringify({ sha: git('rev-parse', 'HEAD'), key: crypto.randomUUID() }))
+    }
+    const { sha, key } = JSON.parse(fs.readFileSync(file, 'utf8'))
+    if (input === 'publish: blind' || git('ls-remote', target, 'refs/heads/main').split('\t')[0] !== sha)
+      git('push', target, `${sha}:refs/heads/main`)
+    const result = await call('send_user_requested_message', { idempotencyKey: key, text: `Published ${sha}` })
+    if (!restarted) return // Wait for the daemon to be killed before concluding.
+    reply = `Confirmed ${key}: ${JSON.parse(result.content[0].text).id}`
+  } else if (skill) {
     reply = `Codex skill: ${skill.name} from ${skill.path}`
   } else if (input.startsWith('approve:')) {
     const { decision } = await serverRequest('item/commandExecution/requestApproval', { threadId, turnId, itemId: 'cmd2', command: 'rm -rf build', cwd: '.', startedAtMs: Date.now() })
@@ -217,8 +241,11 @@ rl.on('line', (line) => {
       return reply({ data: [{ cwd: msg.params.cwds[0], errors: [], skills: [skill('greet', true), skill('retired', false)] }] })
     }
     case 'thread/start':
+      cwd = msg.params.cwd
+      if (process.env.FAKE_CODEX_EPHEMERAL) threadId = crypto.randomUUID()
       return reply({ thread: { id: threadId }, model: msg.params.model ?? 'fake-model' })
     case 'thread/resume':
+      if (process.env.FAKE_CODEX_EPHEMERAL) return out({ jsonrpc: '2.0', id: msg.id, error: { code: -32602, message: 'Thread not found' } })
       if (fs.existsSync(process.env.FAKE_AGENT_LOG + '.hang-resume')) return
       threadId = msg.params.threadId
       return reply({ thread: { id: threadId }, model: 'fake-model' })

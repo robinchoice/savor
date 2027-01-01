@@ -1,9 +1,9 @@
 // A hard reset can leave zeros, blank and cut-off lines in a conversation's activity (22 Oct 2026): the
 // daemon starts anyway, continues the conversation the reset cut off and keeps what was in it. A request
 // that keeps getting cut off by restarts is continued only a few times.
-import { test, after } from 'node:test'
+import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import fs from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
@@ -23,7 +23,7 @@ after(() => {
 
 const freePort = () =>
   new Promise((resolve) => {
-    const s = net.createServer().listen(0, () => {
+    const s = net.createServer().listen(0, '127.0.0.1', () => {
       const { port } = s.address()
       s.close(() => resolve(port))
     })
@@ -42,7 +42,18 @@ async function until(fn, ms = 20_000) {
 let port
 async function start() {
   const entry = fs.existsSync(path.join(ROOT, 'dist/server/index.mjs')) ? 'dist/server/index.mjs' : 'bin/savor.js'
-  server = spawn(process.execPath, [path.join(ROOT, entry)], { env: { ...process.env, SAVOR_HOME: HOME, SAVOR_PORT: String(port), SAVOR_CLAUDE_BIN: path.join(ROOT, 'test/fake-claude.mjs'), CLAUDE_CONFIG_DIR: path.join(TMP, 'claude'), FAKE_AGENT_LOG: AGENT_LOG }, stdio: ['ignore', 'pipe', 'pipe'] })
+  server = spawn(process.execPath, [path.join(ROOT, entry)], {
+    env: {
+      PATH: process.env.PATH, HOME: TMP, SAVOR_HOME: HOME, SAVOR_PORT: String(port),
+      GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL, GIT_CONFIG_NOSYSTEM: '1',
+      SAVOR_CLAUDE_BIN: path.join(ROOT, 'test/fake-claude.mjs'), CLAUDE_CONFIG_DIR: path.join(TMP, 'claude'),
+      SAVOR_CODEX_BIN: path.join(ROOT, 'test/fake-codex.mjs'), CODEX_HOME: fs.mkdtempSync(path.join(TMP, 'codex-')),
+      SAVOR_PI_BIN: path.join(TMP, 'pi'), SAVOR_OPENCODE_BIN: path.join(TMP, 'opencode'),
+      SAVOR_AGY_BIN: path.join(TMP, 'agy'), SAVOR_FX_BIN: path.join(TMP, 'fx'),
+      SAVOR_GH_BIN: path.join(ROOT, 'test/fake-gh.mjs'), FAKE_AGENT_LOG: AGENT_LOG, FAKE_CODEX_EPHEMERAL: '1',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
   server.stderr.on('data', (d) => (output += d))
   await new Promise((resolve, reject) => {
     server.stdout.on('data', (d) => ((output += d), String(d).includes('Savor running') && resolve()))
@@ -64,9 +75,12 @@ const api = async (method, p, body) => {
 }
 const launches = () => fs.readFileSync(AGENT_LOG, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((l) => l.argv?.includes('--mcp-config'))
 
-test('a damaged activity log neither stops the daemon nor loses the conversation', { timeout: 120_000 }, async () => {
+before(async () => {
   port = await freePort()
   await start()
+})
+
+test('a damaged activity log neither stops the daemon nor loses the conversation', { timeout: 120_000 }, async () => {
   const project = await api('POST', '/projects', { path: path.join(TMP, 'app'), create: true })
   const thread = await api('POST', `/projects/${project.id}/threads`, { text: 'slow: build it' })
   const read = () => api('GET', `/projects/${project.id}/threads/${thread.id}`)
@@ -121,3 +135,47 @@ test('a request that restarts keep cutting off waits for the user after three', 
   await new Promise((resolve) => setTimeout(resolve, 1000))
   assert.equal(runs(), 4)
 })
+
+for (const mode of ['blind', 'check']) {
+  test(`a fresh Codex thread retries one Savor update after a crash, push attempts depend on the agent (${mode})`, { timeout: 60_000 }, async () => {
+    const cwd = fs.mkdtempSync(path.join(TMP, 'publish-'))
+    const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
+    git('init', '-q', '-b', 'main')
+    git('commit', '-q', '--allow-empty', '-m', 'Publish')
+    git('init', '-q', '--bare', 'target.git')
+    const sha = git('rev-parse', 'HEAD')
+    // A second push of the same commit leaves the ref unchanged. Count Git's actual invocations.
+    const attempts = () => fs.readFileSync(path.join(cwd, 'git.jsonl'), 'utf8').trim().split('\n')
+      .map((line) => JSON.parse(line)).filter((e) => e.event === 'start').map((e) => e.argv[1])
+      .filter((command) => command === 'push' || command === 'ls-remote')
+    const project = await api('POST', '/projects', { path: cwd })
+    const threads = `/projects/${project.id}/threads`
+    const thread = await api('POST', threads, { text: `publish: ${mode}`, agent: { provider: 'codex' } })
+    const read = () => api('GET', `${threads}/${thread.id}`)
+    const first = await until(async () => {
+      const r = await read()
+      return r.messages.some((m) => m.kind === 'update') && r
+    })
+    assert.ok(first.busy)
+    assert.ok(!first.messages.some((m) => m.kind === 'conclusion'))
+    const { key, sha: saved } = JSON.parse(fs.readFileSync(path.join(cwd, 'publication.json'), 'utf8'))
+    assert.equal(saved, sha)
+    assert.equal(git('--git-dir=target.git', 'rev-parse', 'refs/heads/main'), sha)
+    assert.deepEqual(attempts(), mode === 'blind' ? ['push'] : ['ls-remote', 'push'])
+    const update = first.messages.find((m) => m.kind === 'update')
+    assert.equal(update.text, `Published ${sha}`)
+    await crash()
+    await start()
+
+    const last = await until(async () => {
+      const r = await read()
+      return !r.busy && r
+    })
+    assert.equal(last.thread.error, null)
+    assert.notEqual(last.thread.agentSessions[0].sessionId, first.thread.agentSessions[0].sessionId)
+    assert.deepEqual(last.messages.filter((m) => m.kind === 'update').map((m) => m.id), [update.id])
+    assert.deepEqual(last.messages.filter((m) => m.kind === 'conclusion').map((m) => m.text), [`Confirmed ${key}: ${update.id}`])
+    assert.deepEqual(attempts(), mode === 'blind' ? ['push', 'push'] : ['ls-remote', 'push', 'ls-remote'])
+    assert.equal(git('--git-dir=target.git', 'rev-parse', 'refs/heads/main'), sha)
+  })
+}
