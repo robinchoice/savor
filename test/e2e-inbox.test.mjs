@@ -365,12 +365,13 @@ test('Astra streams without tools, stops and hands off once on failure or when a
   await api('DELETE', '/astra')
 })
 
-test('Pi, fx and Antigravity stream, use Savor MCP, require one-time approval and resume the selected model', async () => {
+test('Pi, fx, Grok Build and Antigravity stream, use Savor MCP, require one-time approval and resume the selected model', async () => {
   const device = await pairDevice('CI harness phone')
   const project = (await api('POST', '/projects', { path: path.join(TMP, 'harnesses') })).body
   const base = `/projects/${project.id}/threads`
-  for (const provider of ['pi', 'fx', 'agy']) {
-    const agent = provider === 'agy' ? { provider, model: 'gemini-4-neon' } : { provider, model: 'fake/model', reasoning: 'low' }
+  for (const provider of ['pi', 'fx', 'agy', 'grok-build']) {
+    const manualModel = { agy: 'gemini-4-neon', 'grok-build': 'fake-grok' }[provider]
+    const agent = manualModel ? { provider, model: manualModel } : { provider, model: 'fake/model', reasoning: 'low' }
     assert.equal((await api('PUT', '/agent/model', { provider, model: agent.model, apply: true }, device)).status, 400)
     for (const permissionMode of ['full-access', 'auto']) {
       assert.equal((await api('POST', base, { text: 'no', agent: { ...agent, permissionMode } }, device)).status, 400)
@@ -394,13 +395,19 @@ test('Pi, fx and Antigravity stream, use Savor MCP, require one-time approval an
     assert.equal((await api('POST', `${t}/approvals/${m.id}`, { choice: allow.id })).status, 200)
     await until(async () => !(await read()).busy)
     assert.equal((await read()).messages.at(-1).text, provider === 'pi' ? 'Pi allowed' : 'ACP permission: allow_once')
-    await api('PATCH', t, { agent: provider === 'agy' ? { model: 'fake/model' } : { reasoning: 'high' } }, device)
+    await api('PATCH', t, { agent: manualModel ? { model: 'fake/model' } : { reasoning: 'high' } }, device)
     await api('POST', `${t}/messages`, { text: 'wait' }, device)
     await until(async () => (await read()).drafts.some((d) => d.text === (provider === 'pi' ? 'Pi draft' : provider + ' draft')))
     assert.ok(agentRuns().some((r) => r.agent === provider && r.resumed === (provider === 'pi' ? 'fake-pi' : 'fake-acp-session')))
     await api('POST', `${t}/stop`)
     await until(async () => !(await read()).busy)
     assert.deepEqual((await read()).drafts, [])
+    if (provider === 'grok-build') {
+      assert.deepEqual(agentRuns().filter(r => r.agent === provider && r['session/set_model']).map(r => r['session/set_model']), ['fake-grok', 'fake/model'])
+      assert.equal((await api('PUT', '/agent', agent)).status, 400)
+      assert.equal((await api('PUT', '/fallback', { on: true, agents: [agent] })).status, 400)
+      assert.equal((await api('POST', `/projects/${project.id}/workflows`, { name: 'No', prompt: 'no', agent })).status, 400)
+    }
     if (provider === 'agy') {
       await api('POST', t + '/messages', { text: 'resume Neon test' })
       await until(async () => !(await read()).busy)
@@ -419,6 +426,7 @@ test('Pi, fx and Antigravity stream, use Savor MCP, require one-time approval an
     await api('POST', `${t}/messages`, { text: 'fail' }, device)
     await until(async () => !(await read()).busy)
     assert.match((await read()).thread.error, /model/i)
+    if (provider === 'grok-build') continue
     await api('PATCH', t, { agent: { model: 'fake/unsafe' } }, device)
     await api('POST', `${t}/messages`, { text: 'reject unsafe session' }, device)
     await until(async () => !(await read()).busy)

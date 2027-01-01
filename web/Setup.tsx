@@ -1,6 +1,6 @@
 import { useState } from 'preact/hooks'
 import { Archive, Check, Code, Copy, Folder, FolderGit2, GraduationCap, Plus, RefreshCw } from 'lucide-preact'
-import { agentFor, api, describeModel, desktop, effortLabel, fetchAgents, go, modelName, useAgents, type AgentConfig, type Me, type Project, type ProviderInfo } from './api'
+import { agentFor, api, describeModel, desktop, effortLabel, fetchAgents, go, manualOnly, modelName, useAgents, type AgentConfig, type Me, type Project, type ProviderInfo } from './api'
 import { ProviderIcon } from './Conversations'
 import { effortsOf } from './Composer'
 import { recipe } from './recipes'
@@ -399,7 +399,7 @@ export function SetupWizard({ me, setMe }: { me: Me; setMe: (m: Me) => void }) {
   const found = useAgents()
   const [rechecked, setRechecked] = useState<ProviderInfo[]>()
   const agents = rechecked ?? found
-  const recheck = async () => setRechecked((await fetchAgents(true)).filter(a => a.id !== 'agy'))
+  const recheck = async () => setRechecked((await fetchAgents(true)).filter(a => !manualOnly(a.id)))
   const [gh, reloadGh] = useGitHub(!!me.cloud)
   const steps = me.cloud ? CLOUD : DESKTOP
   const [step, setStep] = useState(0)

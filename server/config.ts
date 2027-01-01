@@ -18,6 +18,7 @@ export const BIN = {
   codex: process.env.SAVOR_CODEX_BIN ?? 'codex',
   opencode: process.env.SAVOR_OPENCODE_BIN ?? 'opencode',
   pi: process.env.SAVOR_PI_BIN ?? 'pi',
+  'grok-build': process.env.SAVOR_GROK_BIN ?? 'grok',
   agy: process.env.SAVOR_AGY_BIN ?? 'agy',
   fx: process.env.SAVOR_FX_BIN ?? 'fx',
   gh: process.env.SAVOR_GH_BIN ?? 'gh',

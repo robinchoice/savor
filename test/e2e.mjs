@@ -126,6 +126,7 @@ async function startDaemon() {
       SAVOR_CLAUDE_BIN: path.join(ROOT, 'test/fake-claude.mjs'),
       SAVOR_CODEX_BIN: path.join(ROOT, 'test/fake-codex.mjs'),
       SAVOR_PI_BIN: path.join(ROOT, 'test/fake-pi.mjs'),
+      SAVOR_GROK_BIN: path.join(TMP, 'grok'),
       SAVOR_AGY_BIN: path.join(TMP, 'agy'),
       SAVOR_FX_BIN: path.join(TMP, 'fx'),
       SAVOR_OPENCODE_BIN: path.join(TMP, 'opencode'),
@@ -158,7 +159,7 @@ async function setup() {
   base = `http://127.0.0.1:${port}`
   fs.mkdirSync(PROJECT)
   fs.symlinkSync(path.join(ROOT, 'test/fake-acp.mjs'), path.join(TMP, 'opencode'))
-  for (const name of ['fx', 'agy']) fs.symlinkSync(path.join(ROOT, 'test/fake-acp.mjs'), path.join(TMP, name))
+  for (const name of ['fx', 'agy', 'grok']) fs.symlinkSync(path.join(ROOT, 'test/fake-acp.mjs'), path.join(TMP, name))
   // The default speech model counts as downloaded.
   fs.mkdirSync(path.join(HOME, 'models'), { recursive: true })
   fs.writeFileSync(path.join(HOME, 'models', 'parakeet-tdt-0.6b-v3-Q8_0.gguf'), '')

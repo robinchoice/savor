@@ -8,11 +8,16 @@ import path from 'node:path'
 const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'savor-acp-'))
 process.env.SAVOR_HOME = HOME
 process.env.SAVOR_AGY_BIN = path.join(HOME, 'missing-agy')
-const { acpCommand, agyModels, stuckOn, todoSteps } = await import('../server/acp.ts')
+process.env.SAVOR_GROK_BIN = path.join(HOME, 'missing-grok')
+const { acpCommand, manualModels, stuckOn, todoSteps } = await import('../server/acp.ts')
 after(() => fs.rmSync(HOME, { recursive: true, force: true }))
 
+test('Grok Build explains how to install the missing CLI', async () => {
+  await assert.rejects(manualModels('grok-build'), /Install Grok Build.*PATH/)
+})
+
 test('Antigravity explains how to install the missing CLI', async () => {
-  await assert.rejects(agyModels(), /Install Antigravity CLI.*PATH/)
+  await assert.rejects(manualModels('agy'), /Install Antigravity CLI.*PATH/)
 })
 
 test('retired provider settings migrate without losing conversations or widening permissions', async () => {

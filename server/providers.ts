@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { upgradeAgent, type AgentConfig, type Provider } from './store.js'
+import { manualOnly, upgradeAgent, type AgentConfig, type Provider } from './store.js'
 import { BIN, command } from './config.js'
 import { codexSkills, codexUsage, probeCodex } from './codex.js'
 import { claudeUsage, probeClaude } from './claude.js'
@@ -100,6 +100,11 @@ export const STATIC: Record<Provider, Static> = {
     modes: [{ id: 'ask', label: 'Ask for approval', detail: 'Ask before actions that fx has not already authorized.' }],
     defaultMode: 'ask', fast: false, ultracode: false, signIn: 'fx login',
   },
+  'grok-build': {
+    id: 'grok-build', name: 'Grok Build', models: [], efforts: [], defaultEffort: '',
+    modes: [{ id: 'default', label: 'Ask for approval', detail: 'Ask before edits and commands unless CLI rules already allow or deny them.' }],
+    defaultMode: 'default', fast: false, ultracode: false, signIn: 'grok login',
+  },
   agy: {
     id: 'agy', name: 'Antigravity', models: [], efforts: [], defaultEffort: '',
     modes: [{ id: 'default', label: 'Ask for approval', detail: 'Ask before edits and commands unless CLI rules already allow or deny them.' }],
@@ -123,10 +128,10 @@ export function mergeAgent(current: AgentConfig, patch: Partial<AgentConfig>, ma
     if (patch.ultracode === undefined) next.ultracode = false
   }
   if (!info.modes.some((m) => m.id === next.permissionMode)) throw new Error(`${info.name} has no permission mode ${next.permissionMode}.`)
-  if (next.provider === 'agy') {
-    if (!manual) throw new Error('Choose Antigravity manually in a conversation.')
+  if (manualOnly(next.provider)) {
+    if (!manual) throw new Error(`Choose ${info.name} manually in a conversation.`)
     if (typeof next.model !== 'string' || !next.model.trim() || next.reasoning || next.fast || next.ultracode)
-      throw new Error('Select an available Antigravity model.')
+      throw new Error(`Select an available ${info.name} model.`)
   }
   return upgradeAgent(next)
 }
@@ -161,6 +166,7 @@ export async function probeOptional(id: 'pi' | 'fx'): Promise<Probe> {
 const probes: Record<Provider, () => Promise<Probe>> = {
   pi: () => probeOptional('pi'),
   fx: () => probeOptional('fx'),
+  'grok-build': async () => ({ installed: !!stamp(BIN['grok-build']), version: null, signedIn: null, account: null }),
   // Starting agy can load hooks. Only open a session when the user selects it.
   agy: async () => ({ installed: !!stamp(BIN.agy), version: null, signedIn: null, account: null }),
   async claude() {

@@ -5,7 +5,8 @@ import crypto from 'node:crypto'
 
 export const HOME = process.env.SAVOR_HOME ?? path.join(os.homedir(), '.savor')
 
-export type Provider = 'claude' | 'codex' | 'opencode' | 'pi' | 'fx' | 'agy'
+export type Provider = 'claude' | 'codex' | 'opencode' | 'pi' | 'fx' | 'agy' | 'grok-build'
+export const manualOnly = (id: string) => id === 'agy' || id === 'grok-build'
 // The old Antigravity adapter's sessions and permissions are unrelated to agy acp.
 const RETIRED_PROVIDERS = ['gemini', 'grok', 'antigravity']
 export interface AgentConfig { provider: Provider; model: string; reasoning: string; fast: boolean; ultracode: boolean; permissionMode: string }

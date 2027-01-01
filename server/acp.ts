@@ -1,4 +1,4 @@
-// OpenCode, fx and Antigravity over the Agent Client Protocol: one agent process per
+// OpenCode, fx, Grok Build and Antigravity over the Agent Client Protocol: one agent process per
 // conversation, prompts via session/prompt, progress via session/update, approvals via
 // session/request_permission.
 import { execFile, spawn } from 'node:child_process'
@@ -71,25 +71,36 @@ export function acpCommand(projectId: string, threadId: string, mode = '', instr
   }
 }
 
-const AGY_ARGS = ['acp', '--disable-telemetry']
+const scopedCommands = {
+  agy: { bin: BIN.agy, args: ['acp', '--disable-telemetry'], name: 'Antigravity' },
+  'grok-build': { bin: BIN['grok-build'], args: ['--no-auto-update', 'agent', '--no-leader', 'stdio'], name: 'Grok Build' },
+}
+type ScopedProvider = keyof typeof scopedCommands
 const AGY_MODE = 'Antigravity did not confirm the requested model and default permissions.'
-const agyTokens = new Map<string, string>()
+const sessionTokens = new Map<string, string>()
 
-export function validAgyToken(token: string | undefined, url: URL) {
-  return !!token && agyTokens.get(token) === url.search
+export function validSessionToken(token: string | undefined, url: URL) {
+  return !!token && sessionTokens.get(token) === url.search
 }
 
-function checkAgy(init: any) {
-  if (init.protocolVersion !== 1 || init.agentInfo?.name !== 'Antigravity ACP Server' ||
-      !init.agentCapabilities?.mcpCapabilities?.http || !init.agentCapabilities.loadSession)
-    throw new Error('Antigravity requires ACP v1 with HTTP MCP and session loading. Update agy.')
+function checkAgent(init: any, provider: ScopedProvider): ModelInfo[] | undefined {
+  const grok = provider === 'grok-build'
+  const matches = grok ? init._meta?.grokShell : init.agentInfo?.name === 'Antigravity ACP Server'
+  if (init.protocolVersion !== 1 || !matches || !init.agentCapabilities?.mcpCapabilities?.http || !init.agentCapabilities.loadSession)
+    throw new Error(grok ? 'Grok Build requires ACP v1 with HTTP MCP and session loading. Update grok.'
+      : 'Antigravity requires ACP v1 with HTTP MCP and session loading. Update agy.')
+  if (!grok) return
+  const models = (init._meta.modelState?.availableModels ?? []).filter((m: any) => typeof m.modelId === 'string' && m.modelId)
+  if (!models.length) throw new Error('Grok Build did not offer models. Check grok login.')
+  return models.map((m: any) => ({ id: m.modelId, label: m.name || m.modelId, detail: m.description }))
 }
 
-function agyError(e: Error) {
-  if (e instanceof RpcError && e.code === -32000) return 'Sign in locally with agy acp --login.'
-  if (e instanceof RpcTimeout) return 'Antigravity did not answer in time.'
-  if (e.message.startsWith('agent could not run')) return 'Install Antigravity CLI and put agy on PATH.'
-  if (e.message.startsWith('agent exited')) return 'Antigravity could not start. Check agy acp --help and sign in locally.'
+function agentError(e: Error, provider: ScopedProvider) {
+  const grok = provider === 'grok-build'
+  if (e instanceof RpcError && e.code === -32000) return grok ? 'Sign in locally with grok login.' : 'Sign in locally with agy acp --login.'
+  if (e instanceof RpcTimeout) return `${scopedCommands[provider].name} did not answer in time.`
+  if (e.message.startsWith('agent could not run')) return grok ? 'Install Grok Build and put grok on PATH.' : 'Install Antigravity CLI and put agy on PATH.'
+  if (e.message.startsWith('agent exited')) return grok ? 'Grok Build could not start. Check grok login.' : 'Antigravity could not start. Check agy acp --help and sign in locally.'
   return e instanceof RpcError && typeof e.data === 'string' ? `${e.message}: ${e.data}` : e.message
 }
 
@@ -119,18 +130,19 @@ export class AcpSession implements Session {
   // OpenCode's file with Savor's protocol for its system prompt, while its process runs.
   private readonly instructions?: string
   private readonly manual: boolean
-  private readonly agy: boolean
+  private readonly scoped?: ScopedProvider
   private readonly token = randomBytes(24).toString('hex')
 
   constructor(private host: Host, private thread: Thread) {
-    this.agy = thread.agent.provider === 'agy'
-    this.manual = this.agy || thread.agent.provider === 'fx'
+    const { provider } = thread.agent
+    if (store.manualOnly(provider)) this.scoped = provider
+    this.manual = !!this.scoped || provider === 'fx'
     this.reviewer = !this.manual && thread.agent.permissionMode === 'auto'
     const { p } = host
     this.config = configKey(thread.agent)
     let cmd
-    if (this.agy) {
-      cmd = { bin: BIN.agy, args: AGY_ARGS, env: {} }
+    if (this.scoped) {
+      cmd = { ...scopedCommands[this.scoped], env: {} }
     } else if (this.manual) {
       cmd = { bin: BIN.fx, args: ['--no-additional-dirs', 'acp', '--ask', '--no-ultrafast'], env: {} }
     } else {
@@ -146,11 +158,11 @@ export class AcpSession implements Session {
       if (error) this.stuck(error)
     })
     this.rpc.exited.then(({ code, signal }) => {
-      agyTokens.delete(this.token)
+      sessionTokens.delete(this.token)
       if (this.instructions) fs.rmSync(this.instructions, { force: true })
       if (this.stopping || signal === 'SIGTERM') return host.closed(STOPPED)
-      if (!this.agy) return host.closed(`${cmd.bin} exited with ${code}: ${this.rpc.stderrTail}`)
-      host.closed(this.sessionId ? `Antigravity exited with ${signal ?? code}.` : agyError(new Error(code === null && !signal ? 'agent could not run' : 'agent exited')))
+      if (!this.scoped) return host.closed(`${cmd.bin} exited with ${code}: ${this.rpc.stderrTail}`)
+      host.closed(this.sessionId ? `${scopedCommands[this.scoped].name} exited with ${signal ?? code}.` : agentError(new Error(code === null && !signal ? 'agent could not run' : 'agent exited'), this.scoped))
     })
     this.ready = this.init()
     // A process whose start failed or hangs goes, so the next input starts a new one.
@@ -166,22 +178,24 @@ export class AcpSession implements Session {
       clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
       clientInfo: { name: 'savor', version: VERSION },
     })
-    if (this.agy) {
-      checkAgy(init)
+    if (this.scoped) {
+      const offered = checkAgent(init, this.scoped)
+      if (offered && (a.permissionMode !== 'default' || !offered.some(m => m.id === a.model)))
+        throw new Error('Select an available Grok Build model.')
       if (this.stopping) return
-      agyTokens.set(this.token, new URL(mcpUrl(p.id, tid)).search)
+      sessionTokens.set(this.token, new URL(mcpUrl(p.id, tid)).search)
     }
-    const token = this.agy ? this.token : store.state().mcpToken
+    const token = this.scoped ? this.token : store.state().mcpToken
     const mcpServers = [{ type: 'http', name: 'savor', url: mcpUrl(p.id, tid), headers: [{ name: 'Authorization', value: `Bearer ${token}` }] }]
     const sid = sessionIdOf(store.getThread(p, tid), a.provider)
     if (this.manual) {
-      if (!this.agy && (a.permissionMode !== 'ask' || init.agentInfo?.name !== 'fx' || !init.agentCapabilities?.mcpCapabilities?.http ||
+      if (!this.scoped && (a.permissionMode !== 'ask' || init.agentInfo?.name !== 'fx' || !init.agentCapabilities?.mcpCapabilities?.http ||
           !init.agentCapabilities.loadSession || !init.agentCapabilities.sessionCapabilities?.systemPrompt))
         throw new Error('fx requires ACP with HTTP MCP, session loading and approval prompts.')
       this.loading = true
-      const params = { cwd: this.host.cwd, mcpServers }
+      const params = { cwd: this.host.cwd, mcpServers, ...(this.scoped === 'grok-build' && { _meta: { yoloMode: false, autoMode: false } }) }
       const session = sid ? await ask('session/load', { ...params, sessionId: sid })
-        : await ask('session/new', this.agy ? params : { ...params, systemPrompt: { mode: 'append', content: [{ type: 'text', text: systemPrompt(p, this.thread) }] } })
+        : await ask('session/new', this.scoped ? params : { ...params, systemPrompt: { mode: 'append', content: [{ type: 'text', text: systemPrompt(p, this.thread) }] } })
       this.sessionId = sid || session.sessionId
       let options = session.configOptions
       const value = (id: string) => options?.find((o: any) => o.id === id)?.currentValue
@@ -189,7 +203,10 @@ export class AcpSession implements Session {
         if (requested && value(configId) !== requested)
           options = (await ask('session/set_config_option', { sessionId: this.sessionId, configId, value: requested })).configOptions
       }
-      if (this.agy) {
+      if (this.scoped === 'grok-build') {
+        if (!this.sessionId) throw new Error('Grok Build could not start. Check grok login.')
+        await ask('session/set_model', { sessionId: this.sessionId, modelId: a.model })
+      } else if (this.scoped) {
         if (!this.sessionId || a.permissionMode !== 'default' || !value('mode')) throw new Error(AGY_MODE)
         if (!agyChoices(options).some(m => m.id === a.model)) throw new Error('Select an available Antigravity model.')
         await set('mode', 'default')
@@ -205,7 +222,7 @@ export class AcpSession implements Session {
       }
       this.loading = false
       rememberSession(p, tid, a.provider, this.sessionId)
-      if (value('model')) this.host.model(value('model'))
+      if (a.model || value('model')) this.host.model(a.model || value('model'))
       return
     }
     const fork = forkOf(p, store.getThread(p, tid), a.provider)
@@ -240,7 +257,7 @@ export class AcpSession implements Session {
     this.ready
       .then(() => {
         if (this.manual && this.stopping) return
-        const text = this.agy ? systemPrompt(this.host.p, this.thread) + '\n\n' + context + input : !this.manual && input.startsWith('/') ? input : REMINDER + context + input
+        const text = this.scoped ? systemPrompt(this.host.p, this.thread) + '\n\n' + context + input : !this.manual && input.startsWith('/') ? input : REMINDER + context + input
         const stuck = new Promise<never>((_, reject) => (this.stuck = (error) => (this.interrupt(), reject(new Error(error)))))
         return Promise.race([this.rpc.request('session/prompt', { sessionId: this.sessionId, prompt: [{ type: 'text', text }, ...images64] }), stuck])
       })
@@ -250,8 +267,8 @@ export class AcpSession implements Session {
         this.host.ended(r.stopReason === 'refusal' ? { error: 'The agent refused this request.' } : { text: r.stopReason === 'cancelled' ? '' : this.text })
       })
       .catch((e: Error) => {
-        if (this.agy && this.stopping) return this.host.closed(agyError(e))
-        if (this.agy) return this.host.ended({ error: agyError(e) })
+        if (this.scoped && this.stopping) return this.host.closed(agentError(e, this.scoped))
+        if (this.scoped) return this.host.ended({ error: agentError(e, this.scoped) })
         if (e instanceof RpcError && e.code === -32000 && /auth/i.test(e.message)) return this.host.ended({ error: `${e.message} Sign in with the agent's CLI first.` })
         const error = e instanceof RpcError && typeof e.data === 'string' ? `${e.message}: ${e.data}` : e.message
         if (this.manual) return this.host.ended({ error })
@@ -261,35 +278,35 @@ export class AcpSession implements Session {
   }
 
   interrupt() {
-    if (this.agy) return this.kill()
+    if (this.scoped) return this.kill()
     if (this.sessionId) this.rpc.notify('session/cancel', { sessionId: this.sessionId })
     if (this.manual) this.kill()
   }
 
   end() {
-    agyTokens.delete(this.token)
+    sessionTokens.delete(this.token)
     this.stopping = true
     this.rpc.end()
   }
 
   kill() {
-    if (this.agy && this.sessionId && !this.stopping) this.rpc.notify('session/cancel', { sessionId: this.sessionId })
-    agyTokens.delete(this.token)
+    if (this.scoped && this.sessionId && !this.stopping) this.rpc.notify('session/cancel', { sessionId: this.sessionId })
+    sessionTokens.delete(this.token)
     this.stopping = true
     this.rpc.kill()
   }
 
   private onNotification(method: string, params: any) {
-    if (method !== 'session/update' || (this.agy && this.stopping) || this.loading || params?.sessionId !== this.sessionId) return
+    if (method !== 'session/update' || (this.scoped && this.stopping) || this.loading || params?.sessionId !== this.sessionId) return
     const u = params.update
     const { activity } = this.host
     const kind = u.sessionUpdate
-    if (this.agy && (kind === 'config_option_update' || kind === 'current_mode_update')) {
+    if (this.scoped && (kind === 'config_option_update' || kind === 'current_mode_update')) {
       const changed = kind === 'current_mode_update' ? u.currentModeId !== 'default'
         : u.configOptions.some((o: any) => (o.id === 'model' && o.currentValue !== this.thread.agent.model) || (o.id === 'mode' && o.currentValue !== 'default'))
       if (changed) {
         this.kill()
-        this.host.closed(AGY_MODE)
+        this.host.closed(this.scoped === 'agy' ? AGY_MODE : 'Grok Build changed the model or permissions.')
       }
     } else if (kind === 'agent_message_chunk') {
       if (u.content?.type === 'text') this.text += u.content.text
@@ -385,12 +402,12 @@ export function stuckOn(line: string, sessionId: string) {
 const withEffort = (model: string, effort: string) => (model && effort ? `${model}/${effort}` : model)
 
 // A short agent process for a question outside a conversation. `ask` passes `onUpdate` a handler for its session/update notifications.
-async function oneShot<T>(cwd: string, ask: (rpc: Rpc, init: any, onUpdate: (fn: (u: any) => void) => void) => Promise<T>, timeout = 180_000, cmd: { bin: string; args: string[] } = acpCommand('', '')) {
+async function oneShot<T>(cwd: string, ask: (rpc: Rpc, init: any, onUpdate: (fn: (u: any) => void) => void) => Promise<T>, timeout = 180_000, cmd: { bin: string; args: string[]; name?: string } = acpCommand('', '')) {
   const child = spawn(...command(cmd.bin, cmd.args), { cwd, env: process.env, stdio: ['pipe', 'pipe', 'pipe'] })
   let update = (_: any) => {}
   const rpc = new Rpc(child, { notification: (m, params) => m === 'session/update' && update(params.update), request: async () => ({ outcome: { outcome: 'cancelled' } }) })
   let timer: NodeJS.Timeout | undefined
-  const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error(cmd.bin === BIN.agy ? 'Antigravity did not answer in time.' : `${cmd.bin} did not answer in time.`)), timeout)))
+  const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error(`${cmd.name ?? cmd.bin} did not answer in time.`)), timeout)))
   try {
     const init = rpc.request('initialize', { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: 'savor', version: VERSION } })
     return await Promise.race([init.then((r) => ask(rpc, r, (fn) => (update = fn))), late])
@@ -401,19 +418,20 @@ async function oneShot<T>(cwd: string, ask: (rpc: Rpc, init: any, onUpdate: (fn:
 }
 
 // Ask for the account's model IDs outside any project, without MCP, permissions or a prompt.
-export async function agyModels() {
-  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'savor-agy-'))
+export async function manualModels(provider: ScopedProvider) {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'savor-acp-'))
   try {
     return await oneShot(cwd, async (rpc, init) => {
-      checkAgy(init)
+      const offered = checkAgent(init, provider)
+      if (offered) return offered
       const session = await rpc.request('session/new', { cwd, mcpServers: [] })
       const models = agyChoices(session.configOptions)
       if (!models.length || !session.configOptions.some((o: any) => o.id === 'mode'))
         throw new Error('Antigravity did not offer models and permission modes. Check agy models and update agy.')
       return models
-    }, 30_000, { bin: BIN.agy, args: AGY_ARGS })
+    }, 30_000, scopedCommands[provider])
   } catch (e) {
-    throw new Error(agyError(e as Error))
+    throw new Error(agentError(e as Error, provider))
   } finally {
     fs.rmSync(cwd, { recursive: true, force: true })
   }

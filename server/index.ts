@@ -9,7 +9,7 @@ import { isDeepStrictEqual } from 'node:util'
 import * as store from './store.js'
 import { emit, subscribe } from './events.js'
 import { BIN, HOST, PORT, PUBLIC_URL, VERSION } from './config.js'
-import { agyModels, validAgyToken } from './acp.js'
+import { manualModels, validSessionToken } from './acp.js'
 import * as agents from './agents.js'
 import * as astra from './astra.js'
 import * as chatgpt from './chatgpt.js'
@@ -113,7 +113,7 @@ function inputFrom(b: any, ctx: Ctx, p: store.Project, tid: string): agents.Inpu
 
 function sendInput(p: store.Project, tid: string, b: any, ctx: Ctx) {
   const input = inputFrom(b, ctx, p, tid)
-  return b.fast === true && store.getThread(p, tid).agent.provider !== 'agy' ? fastlane.send(p, tid, input, b.astra === true) : agents.send(p, tid, input)
+  return b.fast === true && !store.manualOnly(store.getThread(p, tid).agent.provider) ? fastlane.send(p, tid, input, b.astra === true) : agents.send(p, tid, input)
 }
 
 // ---- session ----
@@ -206,9 +206,9 @@ route('GET', '/agents', async (_, __, ctx) => {
   emit({ type: 'health' })
   return list
 })
-route('POST', '/agents/agy', async () => {
+for (const provider of ['agy', 'grok-build'] as const) route('POST', '/agents/' + provider, async () => {
   try {
-    return await agyModels()
+    return await manualModels(provider)
   } catch (e) {
     throw new BadRequest((e as Error).message)
   }
@@ -625,7 +625,7 @@ route('POST', '/projects/:pid/threads', (params, b, ctx) => {
   const agent = agentFrom(ctx, p.agent, b.agent ?? {}, b.inbox !== true)
   const worktree = typeof b.worktree === 'string' && b.worktree.trim() ? git.addWorktree(p, b.worktree.trim()) : null
   const t = store.createThread(p, { title: b.text || 'New conversation', agent, worktree, inbox: b.inbox === true })
-  if (agent.provider !== 'agy' && b.agent && b.autoQuick !== true && ctx.auth.origin === 'local') store.updateProject(p.id, { agent })
+  if (!store.manualOnly(agent.provider) && b.agent && b.autoQuick !== true && ctx.auth.origin === 'local') store.updateProject(p.id, { agent })
   emit({ type: 'thread', projectId: p.id, threadId: t.id })
   const direct = b.autoQuick === true && !b.fast && !worktree && !b.attachments?.length &&
     isDeepStrictEqual(agent, p.agent) && astra.usesAstra(agent) && !agents.atLimit(agent.provider) &&
@@ -734,7 +734,7 @@ route('PATCH', '/projects/:pid/threads/:tid', (params, b, ctx) => {
     patch.preferred = null
     // Another model has another context window, and another agent starts with an empty one.
     if (agent.provider !== current.provider || agent.model !== current.model) patch.context = null
-    if (agent.provider !== 'agy' && ctx.auth.origin === 'local') store.updateProject(p.id, { agent })
+    if (!store.manualOnly(agent.provider) && ctx.auth.origin === 'local') store.updateProject(p.id, { agent })
   }
   let t = store.updateThread(p, params.tid, patch)
   emit({ type: 'thread', projectId: p.id, threadId: t.id })
@@ -1384,7 +1384,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
 
   if (url.pathname === '/mcp') {
     const token = req.headers.authorization?.match(/^Bearer (.+)$/)?.[1]
-    if (!store.safeEqual(token, store.state().mcpToken) && !validAgyToken(token, url)) return res.writeHead(401).end()
+    if (!store.safeEqual(token, store.state().mcpToken) && !validSessionToken(token, url)) return res.writeHead(401).end()
     return handleMcp(req, res, url, req.method === 'POST' ? await readBody(req) : undefined)
   }
 

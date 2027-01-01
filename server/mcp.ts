@@ -475,7 +475,7 @@ function buildServer(p: Project, tid: string) {
       const current = modelInfo()
       const base = here ? current : target.agent
       const chosen = agent ? mergeAgent(base, { ...agent, provider: agent.provider as store.Provider }) : base
-      if (chosen.provider === 'agy') throw new Error('Choose Antigravity manually in a conversation.')
+      if (store.manualOnly(chosen.provider)) throw new Error(`Choose ${STATIC[chosen.provider].name} manually in a conversation.`)
       if (chosen.permissionMode !== current.permissionMode && isUnsafe(chosen.provider, chosen.permissionMode))
         throw new Error('A started conversation cannot have broader permissions than this one.')
       // A thread id only means something within its project, and this conversation's worktree belongs to this one.
@@ -503,7 +503,7 @@ function buildServer(p: Project, tid: string) {
   )
 
   server.registerTool('list_agents', { description: 'The agents installed on this computer with their models, reasoning levels and permission modes, for start_conversation and set_project_agent.' }, async () =>
-    ok({ current: modelInfo(), agents: (await listAgents()).filter((a) => a.id !== 'agy') }),
+    ok({ current: modelInfo(), agents: (await listAgents()).filter((a) => !store.manualOnly(a.id)) }),
   )
 
   change(
@@ -577,7 +577,8 @@ function buildServer(p: Project, tid: string) {
       const target = project ? findProject(project) : p
       if (target.id === p.id && id === tid) throw new Error('This is your own conversation.')
       if (agents.chainedOf(p, tid)) throw new Error('This turn was set off by a message from another agent, so it cannot send agent messages. Answer in your conclusion; the sender can read it with read_conversation.')
-      if (store.getThread(target, id).agent.provider === 'agy') throw new Error('Choose Antigravity manually in a conversation.')
+      const chosen = store.getThread(target, id).agent
+      if (store.manualOnly(chosen.provider)) throw new Error(`Choose ${STATIC[chosen.provider].name} manually in a conversation.`)
       const me = store.getThread(p, tid)
       const origin = agents.originOf(p, tid)
       const device = agents.deviceOf(p, tid)

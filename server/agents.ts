@@ -455,7 +455,7 @@ function endTurn(p: Project, tid: string, result: { text?: string; error?: strin
     if (resumeAt && (unattended(thread) || chain())) void fallBack(p, tid, agent, result.resetsAt!, result.error)
     // Whatever stops Claude Code on API credit (no credit left, its budget, the key) hands the request on.
     else if (credit && unattended(thread) && result.error !== STOPPED && !request(p, tid).conclusion) void fallBack(p, tid, agent, credit.resetsAt, result.error)
-    else if (agent.provider !== 'agy' && (unattended(thread) || chain()) && unusable(p, tid, result.error, startedAt)) void fallBack(p, tid, agent, null, result.error)
+    else if (!store.manualOnly(agent.provider) && (unattended(thread) || chain()) && unusable(p, tid, result.error, startedAt)) void fallBack(p, tid, agent, null, result.error)
     else if (resumeAt) notify(p, tid, 'error', result.error, 'Waits for a usage limit')
     else if (result.error !== STOPPED) notify(p, tid, 'error', result.error, 'Stopped with an error')
   } else {
@@ -508,7 +508,7 @@ function endTurn(p: Project, tid: string, result: { text?: string; error?: strin
 
 // The agents whose forgotten conclusion Savor asks for: after a turn they start no other by themselves, except Codex
 // once a subagent it left running reports back. Claude Code does, when its background work ends (runsBackground).
-const NUDGED: Provider[] = ['opencode', 'codex', 'pi', 'fx', 'agy']
+const NUDGED: Provider[] = ['opencode', 'codex', 'pi', 'fx', 'agy', 'grok-build']
 const NUDGE = `You acknowledged the input below and ended your turn without send_conclusion_message, so the user has not seen a result yet. If the work is done, send the conclusion now with what you did, and any questions. If it is not done, finish it first. This is still the same request: do not acknowledge it again.\n\n`
 
 // ---- prompts ----
@@ -590,7 +590,7 @@ export function aside(p: Project, thread: Thread, question: string) {
   const prompt = `The user asks a quick side question while you work on this conversation. Answer it briefly from what you already know. Don't use tools; this answer does not become part of the conversation.\n\nQuestion: ${question}`
   if (provider === 'claude') return claudeAside(cwd, sid, model, prompt)
   if (provider === 'codex') return codexAside(cwd, sid, model, prompt)
-  if (provider === 'pi' || provider === 'fx' || provider === 'agy') throw new Error('This agent does not support side questions.')
+  if (provider === 'pi' || provider === 'fx' || store.manualOnly(provider)) throw new Error('This agent does not support side questions.')
   return acpAside(cwd, sid, model, prompt)
 }
 
@@ -750,8 +750,8 @@ function continueRequest(p: Project, thread: Thread, input: Message, note: strin
 function startRequest(p: Project, thread: Thread, input: Message, note: string, background: boolean) {
   if (background && note) attempt(p, thread.id, note === INTERRUPTED ? 'restart' : 'resume')
   beginTurn(p, thread.id)
-  if (thread.agent.provider === 'agy' && (unattended(thread) || input.background || input.modelInfo?.provider !== 'agy'))
-    return endTurn(p, thread.id, { error: 'Choose Antigravity manually in a conversation.' }, thread.agent)
+  if (store.manualOnly(thread.agent.provider) && (unattended(thread) || input.background || input.modelInfo?.provider !== thread.agent.provider))
+    return endTurn(p, thread.id, { error: `Choose ${STATIC[thread.agent.provider].name} manually in a conversation.` }, thread.agent)
   sessionFor(p, thread).start(turnInput(p, thread, input, note))
 }
 
@@ -838,7 +838,7 @@ export async function fallbackSettings() {
 // hands on when that fails.
 function avoidLimits(p: Project, t: Thread): Thread {
   const list = chain()
-  if (!list || t.agent.provider === 'agy') return t
+  if (!list || store.manualOnly(t.agent.provider)) return t
   void listUsage(false, true)
   const free = (a: AgentConfig) => !atLimit(poolOf(a)) && !brokenCredential(poolOf(a)) && (knownAgents()?.some((k) => k.id === a.provider && k.installed && k.signedIn) ?? true)
   if (t.preferred && free(t.preferred)) {
@@ -883,7 +883,7 @@ async function fallBack(p: Project, tid: string, from: AgentConfig, resetsAt: nu
   const thread = store.getThread(p, tid)
   const input = inputOf(p, tid)
   // New input or a stop while the agents were asked.
-  if (thread.agent.provider === 'agy' || thread.resumeAt !== waits || requests.get(tid) !== r || busy.has(tid) || !input) return
+  if (store.manualOnly(thread.agent.provider) || thread.resumeAt !== waits || requests.get(tid) !== r || busy.has(tid) || !input) return
   const credit = thread.apiCredit
   const budgetUsd = store.state().apiCredit?.budgetUsd ?? 15
   if (resetsAt !== null && provider === 'claude' && unattended(thread) && !credit && !r.credit && budgetUsd > 0 && creditEnv()) {

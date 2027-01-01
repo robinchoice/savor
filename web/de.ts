@@ -1207,7 +1207,16 @@ const de: Record<string, string> = {
   'Choose a model in Pi first.': 'Wähle zuerst ein Modell in Pi.',
   'Pi did not accept the requested model or effort.': 'Pi hat das Modell oder die Denkstufe nicht übernommen.',
   'Antigravity did not answer in time.': 'Antigravity hat nicht rechtzeitig geantwortet.',
-  'Loading Antigravity models…': 'Antigravity-Modelle werden geladen…',
+  'Loading models…': 'Modelle werden geladen…',
+  'Choose Grok Build manually in a conversation.': 'Wähle Grok Build manuell in einem Gespräch.',
+  'Select an available Grok Build model.': 'Wähle ein verfügbares Grok-Build-Modell.',
+  'Grok Build changed the model or permissions.': 'Grok Build hat das Modell oder die Freigaben geändert.',
+  'Grok Build requires ACP v1 with HTTP MCP and session loading. Update grok.': 'Grok Build braucht ACP v1 mit HTTP-MCP und Sitzungswiederaufnahme. Aktualisiere grok.',
+  'Grok Build did not offer models. Check grok login.': 'Grok Build bietet keine Modelle an. Prüfe grok login.',
+  'Sign in locally with grok login.': 'Melde dich lokal mit grok login an.',
+  'Install Grok Build and put grok on PATH.': 'Installiere Grok Build und füge grok zum PATH hinzu.',
+  'Grok Build did not answer in time.': 'Grok Build hat nicht rechtzeitig geantwortet.',
+  'Grok Build could not start. Check grok login.': 'Grok Build konnte nicht starten. Prüfe grok login.',
   'Ask before edits and commands unless CLI rules already allow or deny them.': 'Fragt vor Änderungen und Befehlen, sofern CLI-Regeln sie nicht schon erlauben oder verbieten.',
   'Choose Antigravity manually in a conversation.': 'Wähle Antigravity manuell in einem Gespräch.',
   'Select an available Antigravity model.': 'Wähle ein verfügbares Antigravity-Modell.',
@@ -1340,6 +1349,7 @@ const de: Record<string, string> = {
 
 // Texts from the daemon with values in them: the English pattern, then the German text with $1, $2….
 export const patterns: [RegExp, string][] = [
+  [/^Grok Build exited with (\S+)\.$/, 'Grok Build wurde mit $1 beendet.'],
   [/^Antigravity exited with (\S+)\.$/, 'Antigravity wurde mit $1 beendet.'],
   [/^doi\.org has no BibTeX for (.+)\.$/, 'doi.org hat keinen BibTeX-Eintrag für $1.'],
   [/^(.+) is not a PDF\.$/, '$1 ist kein PDF.'],

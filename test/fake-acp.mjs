@@ -19,13 +19,14 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 
 const args = process.argv.slice(2)
+const grok = process.argv[1].endsWith('/grok')
 const agy = process.argv[1].endsWith('/agy')
 const fx = process.argv[1].endsWith('/fx')
 if (fx && args[0] === '--help') {
   console.log('fx acp')
   process.exit(0)
 }
-const log = (entry) => process.env.FAKE_AGENT_LOG && fs.appendFileSync(process.env.FAKE_AGENT_LOG, JSON.stringify({ agent: agy ? 'agy' : fx ? 'fx' : 'opencode', ...entry }) + '\n')
+const log = (entry) => process.env.FAKE_AGENT_LOG && fs.appendFileSync(process.env.FAKE_AGENT_LOG, JSON.stringify({ agent: grok ? 'grok-build' : agy ? 'agy' : fx ? 'fx' : 'opencode', ...entry }) + '\n')
 if (args[0] === '--version' || args[0] === 'models') log({ probe: args[0] })
 if (args[0] === '--version') {
   console.log('9.9.9')
@@ -82,8 +83,8 @@ async function prompt(params, reply) {
   // What the prompt carried of Savor's protocol: the full text on a session's first prompt and after a
   // compaction, the one-line reminder on every other one.
   if (input) log({ prompt: { input, protocol: text.startsWith('You are running inside Savor'), reminder: text.includes('Savor reminder') } })
-  if (agy) {
-    if (configOptions[0].currentValue !== 'default' || !text.startsWith('You are running inside Savor')) process.exit(2)
+  if (agy || grok) {
+    if ((agy ? configOptions[0].currentValue !== 'default' : !model) || !text.startsWith('You are running inside Savor')) process.exit(2)
     if (input === 'model drift') {
       notify('session/update', { sessionId, update: { sessionUpdate: 'config_option_update', configOptions: [{ id: 'model', currentValue: 'unexpected' }] } })
       return
@@ -101,8 +102,8 @@ async function prompt(params, reply) {
   notify('session/update', { sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'call1', status: 'completed' } })
   notify('session/update', { sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'call3', title: 'ls -la', kind: 'execute', rawInput: { command: 'ls -la' } } })
   notify('session/update', { sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'call3', status: 'completed' } })
-  if ((fx || agy) && input === 'wait') {
-    notify('session/update', { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: agy ? 'agy draft' : 'fx draft' } } })
+  if ((fx || agy || grok) && input === 'wait') {
+    notify('session/update', { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: grok ? 'grok-build draft' : agy ? 'agy draft' : 'fx draft' } } })
     return
   }
   let answer
@@ -130,7 +131,7 @@ async function prompt(params, reply) {
       toolCall: { toolCallId: 'call2', title: 'Run rm -rf build', kind: 'execute', status: 'pending', rawInput: { command: 'rm -rf build' } },
       options: [
         { optionId: 'allow_once', name: 'Allow once', kind: 'allow_once' },
-        ...(fx || agy ? [{ optionId: 'always', name: 'Always', kind: 'allow_always' }] : []),
+        ...(fx || agy || grok ? [{ optionId: 'always', name: 'Always', kind: 'allow_always' }] : []),
         { optionId: 'reject_once', name: 'Reject', kind: 'reject_once' },
       ],
     })
@@ -176,6 +177,17 @@ rl.on('line', (line) => {
   const msg = JSON.parse(line)
   if (msg.id !== undefined && waiting.has(msg.id)) return waiting.get(msg.id)(msg.result)
   const reply = (result) => out({ jsonrpc: '2.0', id: msg.id, result })
+  if (grok && msg.method === 'initialize') {
+    if (args.join(' ') !== '--no-auto-update agent --no-leader stdio') process.exit(2)
+    return reply({ protocolVersion: 1, agentCapabilities: { loadSession: true, mcpCapabilities: { http: true } },
+      _meta: { grokShell: true, modelState: { availableModels: [{ modelId: 'fake-grok', name: 'Fake Grok' }, { modelId: 'fake/model' }, { modelId: 'unsupported' }] } } })
+  }
+  if (grok && ['session/new', 'session/load'].includes(msg.method)) {
+    if (msg.params._meta.yoloMode !== false || msg.params._meta.autoMode !== false) process.exit(2)
+    if (msg.method === 'session/load') log({ resumed: msg.params.sessionId })
+    mcp = msg.params.mcpServers.find(s => s.type === 'http' && s.name === 'savor')
+    return reply({ sessionId })
+  }
   if (agy && ['session/new', 'session/load'].includes(msg.method)) {
     if (args.join(' ') !== 'acp --disable-telemetry' || msg.params.cwd !== process.cwd()) process.exit(2)
     if (fs.existsSync('signed-out')) return out({ jsonrpc: '2.0', id: msg.id, error: { code: -32000, message: 'Authentication required' } })
@@ -212,6 +224,7 @@ rl.on('line', (line) => {
       return reply({ modes: { currentModeId: 'build', availableModes: [{ id: 'build', name: 'Build' }, { id: 'plan', name: 'Plan' }] } })
     case 'session/set_mode':
     case 'session/set_model':
+      if (grok && msg.params.modelId === 'unsupported') return out({ jsonrpc: '2.0', id: msg.id, error: { code: -32603, message: 'Internal error', data: 'Model unavailable' } })
       if (msg.method === 'session/set_model') model = msg.params.modelId
       log({ [msg.method]: msg.params.modeId ?? msg.params.modelId })
       return reply({})
