@@ -41,9 +41,9 @@ export function keepOutOfGit(dir: string) {
 
 // A new project is a new folder with a git repository; an existing folder is opened as it is, and
 // the project of one that moved outside Savor follows it there.
-export function openProject(dir: string, name: string | undefined, create: boolean) {
+export function openProject(dir: string, name: string | undefined, create: boolean, setupAgent?: store.AgentConfig) {
   followMovedFolder(dir)
-  const p = store.addProject(dir, name)
+  const p = store.addProject(dir, name, setupAgent)
   if (create) {
     try {
       git(p.path, 'init')

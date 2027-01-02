@@ -123,7 +123,7 @@ test('the owner of a cloud instance signs Claude Code and GitHub in from the set
     FAKE_CLAUDE_LOGIN: path.join(home, 'claude-login'),
     SAVOR_GH_BIN: path.join(ROOT, 'test/fake-gh.mjs'),
     FAKE_GH_LOGIN: path.join(home, 'gh-login'),
-    ...Object.fromEntries(['CODEX', 'OPENCODE'].map((a) => [`SAVOR_${a}_BIN`, missing])),
+    ...Object.fromEntries(['CODEX', 'OPENCODE', 'PI', 'FX'].map((a) => [`SAVOR_${a}_BIN`, missing])),
   })
   const [name, value] = (await pairLan(cloud.base, code)).headers.get('set-cookie').split(';')[0].split('=')
   const context = await browser.newContext({ locale: 'en-US', viewport: { width: 390, height: 844 } })
@@ -136,7 +136,7 @@ test('the owner of a cloud instance signs Claude Code and GitHub in from the set
   await phone.waitForSelector('button:has-text("Sign in with Claude")')
   await phone.waitForSelector('button:has-text("Connect GitHub")')
   assert.deepEqual(await phone.locator('.setup-list .agent-status b').allTextContents(), ['Claude Code', 'GitHub'])
-  assert.ok(await phone.locator('.dialog-foot button:has-text("Continue")').isDisabled())
+  assert.ok(await phone.locator('.dialog-foot button:has-text("Start")').isDisabled())
 
   // Claude Code: its page opens on the phone, and the code from its end goes back to the server.
   await phone.click('button:has-text("Sign in with Claude")')
@@ -155,12 +155,10 @@ test('the owner of a cloud instance signs Claude Code and GitHub in from the set
   assert.equal(await phone.getAttribute('a:has-text("Copy code and open the page")', 'href'), 'https://github.com/login/device')
   await phone.waitForSelector('text=@octo')
 
-  // The agent and how much it may do are one step, then the first project comes from GitHub.
-  await phone.click('.dialog-foot button:has-text("Continue")')
-  await phone.waitForSelector('text=Which agent should start?')
-  await phone.waitForSelector('.mode-card.selected:has-text("Auto")')
-  await phone.click('.dialog-foot button:has-text("Continue")')
-  await phone.waitForSelector('text=Where do you want to start?')
+  // Signing in enables the first project alongside the recommended permissions.
+  assert.equal(await phone.locator('.setup-options select').first().inputValue(), 'claude')
+  assert.equal(await phone.locator('.setup-options select').nth(1).inputValue(), 'auto')
+  await phone.waitForSelector('text=First project')
   assert.equal(await phone.locator('text=Open any folder').count(), 0)
   await phone.click('button:has-text("Get a repository from GitHub")')
   await phone.waitForSelector('.repo-list .repo')

@@ -409,7 +409,6 @@ test('feedback opens the issue form on GitHub with the text and the version', as
 test('the bug button sends a bug report with a marked screenshot, once it is switched on', async () => {
   assert.equal(await page.locator('.bug-button').count(), 0)
   await page.click('.account')
-  await page.click('.account-dialog summary:has-text("App settings")')
   await page.click('.account-dialog .setting:has-text("Bug button") .switch')
   await page.click('.account-dialog >> text=Done')
   await page.click('.bug-button')
@@ -441,7 +440,6 @@ test('the bug button sends a bug report with a marked screenshot, once it is swi
   assert.equal(await page.textContent('.feedback-dialog .bug-id'), context['Report ID'])
   await page.click('.feedback-dialog >> text=Done')
   await page.click('.account')
-  await page.click('.account-dialog summary:has-text("App settings")')
   await page.click('.account-dialog .setting:has-text("Bug button") .switch')
   await page.click('.account-dialog >> text=Done')
   await page.waitForSelector('.bug-button', { state: 'detached' })
@@ -452,10 +450,17 @@ test('the account dialog shows this computer, its devices and agents', async () 
   assert.equal(me.host, os.hostname())
   await page.click('.account')
   await page.waitForSelector(`.account-dialog >> text=Savor ${me.version}`)
-  await page.click('text=Connect a personal device')
+  await page.fill('.settings-nav input', 'QR code')
+  await page.click('.settings-nav button:has-text("Devices & remote access")')
+  await page.getByText('Direct', { exact: true }).click()
+  assert.equal(await page.locator('.pair-device button.primary').count(), 0)
+  await page.fill('.pair-device input', 'https://desk.example')
+  await page.click('.pair-device button:has-text("Save")')
+  await page.click('.account-dialog button:has-text("Show QR code")')
   await page.waitForSelector('.account-dialog .qr svg')
-  await page.click('.account-dialog summary:has-text("Agents")')
+  await page.click('.settings-nav button:has-text("Agents")')
   await page.waitForSelector('.account-dialog .setting:has-text("Claude Code") >> text=Signed in')
+  await page.click('.settings-nav button:has-text("Community")')
   // The feedback button can leave the toolbar.
   await page.uncheck('.account-dialog label:has-text("Show feedback in toolbar") input')
   await page.waitForSelector('button[title="Send feedback"]', { state: 'detached' })
@@ -561,7 +566,6 @@ test('panels resize and dock elsewhere, free windows move, and the settings rese
 
   // Free windows move by their head.
   await page.click('.account')
-  await page.click('.account-dialog summary:has-text("App settings")')
   await page.click('.account-dialog .setting:has-text("Free windows") .switch')
   await page.click('.account-dialog >> text=Done')
   await page.waitForSelector('.dock-leaf.window .window-head')
@@ -572,7 +576,6 @@ test('panels resize and dock elsewhere, free windows move, and the settings rese
 
   // One click in the settings puts everything back.
   await page.click('.account')
-  await page.click('.account-dialog summary:has-text("App settings")')
   await page.click('.account-dialog .setting:has-text("Free windows") .switch')
   await page.click('.account-dialog .setting:has-text("Layout") >> text=Reset')
   await page.click('.account-dialog >> text=Done')

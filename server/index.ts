@@ -269,6 +269,10 @@ route('POST', '/signin/:tool/code', (params, b, ctx) => {
 route('DELETE', '/signin/:tool', (params, _, ctx) => (localOnly(ctx), signin.cancel(toolOf(params)), signin.status(toolOf(params))))
 route('GET', '/github', (_, __, ctx) => (localOnly(ctx), signin.github()))
 route('GET', '/github/repos', (_, __, ctx) => (localOnly(ctx), signin.repos()))
+route('GET', '/projects/:pid/github', async (params) => {
+  const p = project(params)
+  return ci.githubItems(p.path).catch(() => { throw new BadRequest('Could not load issues and pull requests. Check gh auth status and repository access on the host.') })
+})
 route('GET', '/usage', () => listUsage(false, agents.anyBusy()))
 route('GET', '/ci', () => ci.liveRuns())
 route('POST', '/ci/dismiss', (_, b) => (ci.dismiss(b.ids.map(Number)), { ok: true }))
@@ -478,7 +482,14 @@ function managedPath(ctx: Ctx, input: string) {
   return dir
 }
 
+function setupAgent(ctx: Ctx, agent?: store.AgentConfig) {
+  if (!agent) return
+  localOnly(ctx)
+  return agentFrom(ctx, store.state().agent ?? store.defaultAgent(), agent)
+}
+
 route('POST', '/projects', (_, b, ctx) => {
+  const agent = setupAgent(ctx, b.setupAgent)
   if (b.type !== undefined && (typeof b.type !== 'string' || !Object.hasOwn(projectRoles, b.type))) throw new BadRequest('Unknown project type.')
   let dir = b.path
   if (ctx.auth.origin !== 'local' && dir !== undefined) {
@@ -494,7 +505,7 @@ route('POST', '/projects', (_, b, ctx) => {
     fs.mkdirSync(root, { recursive: true })
     fs.mkdirSync(dir)
   } else if (b.create && fs.existsSync(store.expand(String(dir)))) throw new BadRequest('That folder already exists. Open it with “Open any folder”.')
-  let p = git.openProject(dir, b.name, !!b.create)
+  let p = git.openProject(dir, b.name, !!b.create, agent)
   if (b.create && b.type) {
     store.saveRole(p, projectRoles[b.type])
     p = store.updateProject(p.id, { type: b.type })
@@ -504,6 +515,7 @@ route('POST', '/projects', (_, b, ctx) => {
 // A repository of the GitHub account gh is signed in to, cloned into the projects folder.
 route('POST', '/projects/clone', async (_, b, ctx) => {
   localOnly(ctx)
+  const agent = setupAgent(ctx, b.setupAgent)
   const repo = typeof b.repo === 'string' ? b.repo : ''
   // Owner and name as GitHub has them; neither may pass for an option of gh or a step up in the path.
   if (!/^\w[\w.-]*\/\w[\w.-]*$/.test(repo)) throw new BadRequest('Choose a repository.')
@@ -513,7 +525,7 @@ route('POST', '/projects/clone', async (_, b, ctx) => {
   fs.mkdirSync(root, { recursive: true })
   // A clone that failed halfway would block the next try.
   await signin.clone(repo, dir).catch((err) => (fs.rmSync(dir, { recursive: true, force: true }), Promise.reject(err)))
-  return git.openProject(dir, undefined, false)
+  return git.openProject(dir, undefined, false, agent)
 })
 route('PUT', '/projects/order', (_, b) => {
   store.fixProjects((b.ids ?? []).map(String))

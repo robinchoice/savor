@@ -22,8 +22,7 @@ test('the All tab answers questions in place and starts what waits in the backlo
 
   // Savor starts without keys; Next gets J in the shortcuts dialog.
   await page.click('button.account')
-  await page.click('summary:has-text("App settings")')
-  await page.click('button.setting:has-text("Keyboard shortcuts")')
+  await page.click('.settings-nav button:has-text("Keyboard shortcuts")')
   await page.click('.shortcuts-dialog .setting:has-text("Next conversation") button.key')
   await page.keyboard.press('j')
   await page.waitForSelector('.shortcuts-dialog kbd:text-is("J")')

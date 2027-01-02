@@ -145,7 +145,7 @@ test('a paired device sets and applies the default model without permission cont
   const thread = `/projects/${pid}/threads/${tid}`
   const before = (await local('GET', thread)).thread.agent
   await page.click('.account')
-  await page.click('.account-dialog summary:has-text("Agents")')
+  await page.click('.settings-nav button:has-text("Agents")')
   await page.click('.account-dialog .agent-btn')
   assert.equal(await page.locator('.account-dialog .agent-menu [role=radio]').count(), 0)
   await page.click('.account-dialog .ap-model:has-text("Haiku")')

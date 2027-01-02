@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { ArrowDown, ArrowUp, ArrowUpRight, Bot, Check, ChevronDown, ChevronRight, Laptop, MessageSquare, Mic, Plus, SlidersHorizontal, Smartphone, Trash2, X } from 'lucide-preact'
-import { api, cap, desktop, fetchAgents, go, poolOf, PROVIDER_NAMES, useAgents, useApi, type AgentConfig, type DesktopComputerList, type Fallback, type Me } from './api'
+import { ArrowDown, ChevronLeft, GitBranch, Keyboard, Palette, Search, Settings2, ArrowUp, ArrowUpRight, Bot, Check, ChevronDown, ChevronRight, Laptop, MessageSquare, Mic, Plus, SlidersHorizontal, Smartphone, Trash2, X } from 'lucide-preact'
+import { api, cap, desktop, fetchAgents, go, poolOf, PROVIDER_NAMES, useAgents, useApi, type AgentConfig, type DesktopComputerList, type Fallback, type Me, type Project } from './api'
 import { native } from './native'
 import { AgentButton, AgentMenu } from './Composer'
 import { AgentStatusRow, ModeCards } from './Setup'
@@ -8,11 +8,11 @@ import { GitHubRow, useGitHub } from './SignIn'
 import { useNotificationToggle } from './notify'
 import { PleasanceFooter } from './PleasanceFooter'
 import { setPrefs, usePrefs, type Density, type Prefs, type Theme } from './prefs'
-import { PairingCode, RELAY_LABEL, type DeviceRow, type Pairing, type RelayState } from './Settings'
+import { Devices, PairingCode, type DeviceRow, type Pairing } from './Settings'
 import { forgetProfile, loadProfile, loadProfiles, switchProfile } from './transport'
 import { megabytes, type VoiceModels } from './voice'
-import { resetLayout } from './Layout'
-import { langPref, plural, setLang, t, tx, type LangPref } from './i18n'
+import { resetLayout, useNarrow } from './Layout'
+import { langPref, setLang, t, tx, type LangPref } from './i18n'
 
 const REPO = 'https://github.com/robinchoice/savor'
 
@@ -44,22 +44,23 @@ function DensityPicker({ name, value, onChange }: { name: string; value: Density
   )
 }
 
-export function AppearanceMenu({ close }: { close: () => void }) {
+export function AppearanceMenu({ close }: { close?: () => void }) {
   const prefs = usePrefs()
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
+    if (!close) return
     const on = (e: MouseEvent) => !e.composedPath().includes(ref.current!) && close()
     setTimeout(() => addEventListener('click', on))
     return () => removeEventListener('click', on)
   }, [])
   return (
-    <div class="menu right appearance" ref={ref}>
-      <div class="panel-head">
+    <div class={`menu appearance ${close ? 'right' : 'inline-appearance'}`} ref={ref}>
+      {close && <div class="panel-head">
         <b>{t('Appearance')}</b>
         <button class="icon-btn" title={t('Close')} onClick={close}>
           <X size={16} />
         </button>
-      </div>
+      </div>}
       {THEMES.map(([id, label]) => (
         <button key={id} class={prefs.theme === id ? 'selected' : ''} onClick={() => setPrefs({ theme: id })}>
           <span class={`theme-swatch ${id}`} />
@@ -141,57 +142,6 @@ export function FeedbackDialog({ me, onClose }: { me: Me; onClose: () => void })
   )
 }
 
-function MyDevices({ me, projects }: { me: Me; projects: number }) {
-  const [devices] = useApi<DeviceRow[]>('/devices', (e) => e.type === 'devices')
-  const [pairing, setPairing] = useState<Pairing | null>(null)
-  const revoke = (d: DeviceRow) => confirm(t('Revoke access for {name}?', { name: d.name })) && api('DELETE', `/devices/${d.id}`)
-  return (
-    <section>
-      <h2>{t('My devices')}</h2>
-      <div class="box">
-        <div class="row-item">
-          <span class="tile">
-            <Laptop size={17} />
-          </span>
-          <div>
-            <b>{me.host}</b>
-            <small class="muted">
-              {t('This computer')} · {plural(projects, '{n} project', '{n} projects')}
-            </small>
-          </div>
-        </div>
-        {devices?.map((d) => (
-          <div key={d.id} class="row-item">
-            <span class="tile">
-              <Smartphone size={17} />
-            </span>
-            <div>
-              <b>{d.name}</b>
-              <small class="muted">
-                {d.via === 'relay' ? t('Via relay') : t('Direct')} · {t('last seen {when}', { when: d.lastSeenAt ? new Date(d.lastSeenAt).toLocaleString() : t('never') })}
-              </small>
-            </div>
-            <button class="ghost small danger" onClick={() => revoke(d)}>
-              {t('Revoke')}
-            </button>
-          </div>
-        ))}
-        <button class="row-item" onClick={async () => setPairing(pairing ? null : await api('POST', '/devices/pairing'))}>
-          <span class="tile">
-            <Plus size={17} />
-          </span>
-          <div>
-            <b>{t('Connect a personal device')}</b>
-            <small class="muted">{t('Your phone or a web browser')}</small>
-          </div>
-          {pairing ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
-        </button>
-        {pairing && <PairingCode pairing={pairing} />}
-      </div>
-    </section>
-  )
-}
-
 // On a device this computer lets let others in: a pairing code for a borrowed laptop or the like, and the
 // devices it let in, each in until its time is up.
 function LetDeviceIn() {
@@ -270,13 +220,7 @@ function Agents({ cloud, local }: { cloud: boolean; local: boolean }) {
     }
   }
   return (
-    <details class="box">
-      <summary>
-        <span class="tile">
-          <Bot size={16} />
-        </span>
-        {t('Agents')} <ChevronDown size={16} class="chev" />
-      </summary>
+    <div class="box">
       <div class="box-body" ref={ref}>
         {agent && info && (
           <>
@@ -302,7 +246,7 @@ function Agents({ cloud, local }: { cloud: boolean; local: boolean }) {
         ))}
         {cloud && <GitHubRow gh={gh} onDone={reloadGh} />}
       </div>
-    </details>
+    </div>
   )
 }
 
@@ -389,13 +333,7 @@ function FallbackList() {
 function VoiceInput() {
   const [voice] = useApi<VoiceModels>('/voice/models', (e) => e.type === 'voice')
   return (
-    <details class="box">
-      <summary>
-        <span class="tile">
-          <Mic size={16} />
-        </span>
-        {t('Voice input')} <ChevronDown size={16} class="chev" />
-      </summary>
+    <div class="box">
       <div class="box-body">
         {voice?.models.map((m) => (
           <label key={m.id} class="setting voice-model">
@@ -421,20 +359,7 @@ function VoiceInput() {
           </label>
         ))}
       </div>
-    </details>
-  )
-}
-
-function RelayRow({ onClose }: { onClose: () => void }) {
-  const [relay] = useApi<RelayState>('/relay', (e) => e.type === 'devices')
-  return (
-    <a class="setting" href="#/devices" onClick={onClose}>
-      <span>
-        {t('Devices & remote access')}
-        <small class="muted">{t('Relay:')} {relay ? t(RELAY_LABEL[relay.state]) : '…'}</small>
-      </span>
-      <ChevronRight size={15} />
-    </a>
+    </div>
   )
 }
 
@@ -680,7 +605,7 @@ function ServerUpdate({ me }: { me: Me }) {
 }
 
 // Savor has no accounts: this is the computer it runs on, or on a paired device, that device.
-export function AccountDialog({ me, projects, toggleAwake, open, onClose }: { me: Me; projects: number; toggleAwake: () => void; open: (what: 'feedback' | 'appearance' | 'shortcuts') => void; onClose: () => void }) {
+export function AccountDialog({ me, project, agents, toggleAwake, open, onClose }: { me: Me; project?: Project; agents: boolean; toggleAwake: () => void; open: (what: 'feedback' | 'setup' | 'shortcuts') => void; onClose: () => void }) {
   const local = me.origin === 'local'
   const prefs = usePrefs()
   const [canNotify, notifyOn, toggleNotify] = useNotificationToggle(!local)
@@ -706,143 +631,169 @@ export function AccountDialog({ me, projects, toggleAwake, open, onClose }: { me
     }).catch(() => setUpdate(mac ? t('Mac update failed. Check the installed version and use client-only mode.') : t('could not install the update'))).finally(() => setUpdating(false))
   }
   const forget = () => confirm(t('Forget this computer on this device? You will need to pair again.')) && forgetProfile().then(() => location.replace('/'))
+  const narrow = useNarrow()
+  const [section, setSection] = useState(agents ? 'agents' : '')
+  const [search, setSearch] = useState('')
+  const active = section || (narrow ? '' : 'general')
+  const appSettings = t('App settings')
+  const computer = local ? t('This computer') : me.host
+  const topics = [
+    { id: 'general', group: appSettings, icon: Settings2, name: t('General'), terms: [t('Notifications'), t('Bug button'), t('Layout'), t('Free windows'), t('Check for updates'), t('Computers'), t('Keep this computer awake'), t('First launch'), t('Let another device in')] },
+    { id: 'appearance', group: appSettings, icon: Palette, name: t('Appearance'), terms: [t('Language'), t('Light'), t('Dark'), t('Messages'), t('Conversations')] },
+    { id: 'shortcuts', group: appSettings, icon: Keyboard, name: t('Keyboard shortcuts'), terms: [] },
+    { id: 'community', group: appSettings, icon: MessageSquare, name: t('Community'), terms: [t('Send feedback'), t('Report an issue')] },
+    { id: 'agents', group: computer, icon: Bot, name: t('Agents'), terms: [t('Default agent'), t('Permissions'), t('Model'), t('Switch agents at usage limits'), ...Object.values(PROVIDER_NAMES)] },
+    { id: 'voice', group: computer, icon: Mic, name: t('Voice input'), terms: [t('Model')], hidden: !local },
+    { id: 'devices', group: computer, icon: Smartphone, name: t('Devices & remote access'), terms: [t('Pair a device'), t('Show QR code'), t('Relay'), t('Pair your phone'), t('Shortcut token'), t('Terminal')], hidden: !local },
+    { id: 'settings', group: project?.name, icon: SlidersHorizontal, name: t('Project settings'), terms: [t('Role & instructions'), t('Worktree setup'), t('Default agent')] },
+    { id: 'github', group: project?.name, icon: GitBranch, name: t('GitHub'), terms: [t('Issues'), t('Pull requests')], hidden: !!project?.type },
+  ]
+  const words = search.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean)
+  const shown = topics.filter((item) => item.group && !item.hidden && words.every((word) => [item.group, item.name, ...item.terms].join(' ').toLowerCase().includes(word)))
+  const title = topics.find((item) => item.id === active)?.name
+  const choose = (id: string) => {
+    if (id === 'shortcuts') return open('shortcuts')
+    if (id === 'settings' || id === 'github') {
+      onClose()
+      return go(`/p/${project!.id}/${id}`)
+    }
+    setSection(id)
+    setSearch('')
+  }
   return (
     <div class="overlay" onClick={onClose}>
-      <div class="dialog account-dialog" onClick={(e) => e.stopPropagation()}>
+      <div class="dialog account-dialog" role="dialog" aria-label={t('Settings')} onClick={(e) => e.stopPropagation()}>
         <header class="dialog-head">
-          {local || desktop ? <Laptop size={18} /> : <Smartphone size={18} />}
-          <div class="dialog-title">
-            <b>{local ? t('This computer') : t('This device')}</b>
-          </div>
-          <button class="icon-btn" title={t('Close')} onClick={onClose}>
-            <X size={16} />
-          </button>
+          {narrow && active && <button class="icon-btn" title={t('Back')} onClick={() => setSection('')}><ChevronLeft size={17} /></button>}
+          <div class="dialog-title"><b>{active && narrow ? title : t('Settings')}</b></div>
+          <small class="muted">{me.host}</small>
+          <button class="icon-btn" title={t('Close')} onClick={onClose}><X size={16} /></button>
         </header>
-        <div class="dialog-body">
-          {local ? (
-            <div class="box row-item">
-              <span class="account">S</span>
-              <div>
-                <b>{me.host}</b>
-                <small class="muted">
-                  Savor {me.version}
-                  {update && ` · ${update}`}
-                </small>
-              </div>
-              {desktop && (
-                <button class="ghost small" onClick={available ? installUpdate : checkUpdate}>
-                  {available ? t('Install and restart') : t('Check for updates')}
-                </button>
-              )}
-            </div>
-          ) : (
-            <div class="box row-item">
-              <span class="tile">{desktop ? <Laptop size={17} /> : <Smartphone size={17} />}</span>
-              <div>
-                <b>{me.device}</b>
-                <small class="muted">
-                  {t('Remote device · connected to {host}', { host: me.host })}
-                  {loadProfile() ? ` ${t('via relay')}` : ''}
-                  {me.expiresAt && ` · ${t('access until {time}', { time: new Date(me.expiresAt).toLocaleString() })}`}
-                  {me.pairingId && desktop && ` · ${t('Pairing ID')} ${me.pairingId}`}
-                  {me.primaryRoot && ` · ${t('Primary client')} · ${me.primaryRoot}`}
-                  {!me.serverUpdate && ` · Savor ${me.version}`}
-                  {!app && update && ` · ${update}`}
-                </small>
-              </div>
-              {desktop && !desktop.appInfo && (
-                <button class="ghost small" title={t('Updates this app, not {host}', { host: me.host })} onClick={available ? installUpdate : checkUpdate}>
-                  {available ? t('Install and restart') : t('Check for updates')}
-                </button>
-              )}
-            </div>
+        <div class="settings-split">
+          {(!narrow || !active) && (
+            <nav class="settings-nav" aria-label={t('Settings')}>
+              <label><Search size={15} /><input type="search" placeholder={t('Search settings')} value={search} onInput={(e) => setSearch(e.currentTarget.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter' && shown.length === 1) choose(shown[0].id) }} /></label>
+              {!shown.length && <p class="muted">{t('No matches')}</p>}
+              {shown.map(({ id, name, icon: Icon, group }, i) => (
+                <div key={id}>
+                  {group !== shown[i - 1]?.group && <small class="muted">{group}</small>}
+                  <button aria-current={active === id ? 'page' : undefined} onClick={() => choose(id)}>
+                    <Icon size={16} /><span>{name}</span>
+                    {(id === 'github' || id === 'settings') ? <ArrowUpRight size={14} /> : narrow && <ChevronRight size={15} />}
+                  </button>
+                </div>
+              ))}
+            </nav>
           )}
-          {!local && app && <div class="box row-item">
-            <div><b>{mac ? 'Mac' : t('This app')}</b><small class="muted">Savor {app.version}{update && ` · ${update}`}</small></div>
-            <button class="ghost small" disabled={updating} onClick={available ? installUpdate : checkUpdate}>
-              {available ? t('Install and restart') : mac ? t('Update Mac') : t('Check for updates')}
-            </button>
-          </div>}
-          {me.serverUpdate && <ServerUpdate me={me} />}
-          {desktop?.computers ? <DesktopComputers /> : !local && loadProfile() && <Computers />}
-          {local && <MyDevices me={me} projects={projects} />}
-          {me.approver && <LetDeviceIn />}
-          <Agents local={local} cloud={local && !!me.cloud} />
-          {local && <VoiceInput />}
-          <details class="box">
-            <summary>
-              <span class="tile">
-                <SlidersHorizontal size={16} />
-              </span>
-              {t('App settings')} <ChevronDown size={16} class="chev" />
-            </summary>
-            <div class="box-body">
-              {local && (
+          {active && <div key={active} class="dialog-body">
+            {!narrow && active !== 'devices' && <h1>{title}</h1>}
+            {active === 'general' && <>
+              {local ? (
+                <div class="box row-item">
+                  <span class="account">S</span>
+                  <div>
+                    <b>{me.host}</b>
+                    <small class="muted">
+                      Savor {me.version}
+                      {update && ` · ${update}`}
+                    </small>
+                  </div>
+                  {desktop && (
+                    <button class="ghost small" onClick={available ? installUpdate : checkUpdate}>
+                      {available ? t('Install and restart') : t('Check for updates')}
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div class="box row-item">
+                  <span class="tile">{desktop ? <Laptop size={17} /> : <Smartphone size={17} />}</span>
+                  <div>
+                    <b>{me.device}</b>
+                    <small class="muted">
+                      {t('Remote device · connected to {host}', { host: me.host })}
+                      {loadProfile() ? ` ${t('via relay')}` : ''}
+                      {me.expiresAt && ` · ${t('access until {time}', { time: new Date(me.expiresAt).toLocaleString() })}`}
+                      {me.pairingId && desktop && ` · ${t('Pairing ID')} ${me.pairingId}`}
+                      {me.primaryRoot && ` · ${t('Primary client')} · ${me.primaryRoot}`}
+                      {!me.serverUpdate && ` · Savor ${me.version}`}
+                      {!app && update && ` · ${update}`}
+                    </small>
+                  </div>
+                  {desktop && !desktop.appInfo && (
+                    <button class="ghost small" title={t('Updates this app, not {host}', { host: me.host })} onClick={available ? installUpdate : checkUpdate}>
+                      {available ? t('Install and restart') : t('Check for updates')}
+                    </button>
+                  )}
+                </div>
+              )}
+              {!local && app && <div class="box row-item">
+                <div><b>{mac ? 'Mac' : t('This app')}</b><small class="muted">Savor {app.version}{update && ` · ${update}`}</small></div>
+                <button class="ghost small" disabled={updating} onClick={available ? installUpdate : checkUpdate}>
+                  {available ? t('Install and restart') : mac ? t('Update Mac') : t('Check for updates')}
+                </button>
+              </div>}
+              {me.serverUpdate && <ServerUpdate me={me} />}
+              {desktop?.computers ? <DesktopComputers /> : !local && loadProfile() && <Computers />}
+              {me.approver && <LetDeviceIn />}
+              <div class="box box-body">
+                {local && (
+                  <div class="setting">
+                    <span>{t('Keep this computer awake')}</span>
+                    <button class={`switch ${me.awake ? 'on' : ''}`} role="switch" aria-checked={me.awake} onClick={toggleAwake}>
+                      <i />
+                    </button>
+                  </div>
+                )}
+                {local && <UpdateSettings />}
+                {canNotify && (
+                  <div class="setting">
+                    <span>{t('Notifications')}</span>
+                    <button class={`switch ${notifyOn ? 'on' : ''}`} role="switch" aria-checked={notifyOn} onClick={toggleNotify}>
+                      <i />
+                    </button>
+                  </div>
+                )}
+                {local && <PushDelay />}
                 <div class="setting">
-                  <span>{t('Keep this computer awake')}</span>
-                  <button class={`switch ${me.awake ? 'on' : ''}`} role="switch" aria-checked={me.awake} onClick={toggleAwake}>
+                  <span>
+                    {t('Bug button')}
+                    <small class="muted">{t('Reports a bug with a screenshot of the screen')}</small>
+                  </span>
+                  <button class={`switch ${prefs.bugButton ? 'on' : ''}`} role="switch" aria-checked={prefs.bugButton} onClick={() => setPrefs({ bugButton: !prefs.bugButton })}>
                     <i />
                   </button>
                 </div>
-              )}
-              {local && <UpdateSettings />}
-              {canNotify && (
-                <div class="setting">
-                  <span>{t('Notifications')}</span>
-                  <button class={`switch ${notifyOn ? 'on' : ''}`} role="switch" aria-checked={notifyOn} onClick={toggleNotify}>
+                <div class="setting wide-only">
+                  <span>
+                    {t('Free windows')}
+                    <small class="muted">{t('Expert mode: move and resize panels anywhere, they may overlap')}</small>
+                  </span>
+                  <button class={`switch ${prefs.freeWindows ? 'on' : ''}`} role="switch" aria-checked={prefs.freeWindows} onClick={() => setPrefs({ freeWindows: !prefs.freeWindows })}>
                     <i />
                   </button>
                 </div>
-              )}
-              {local && <PushDelay />}
-              <div class="setting">
-                <span>
-                  {t('Bug button')}
-                  <small class="muted">{t('Reports a bug with a screenshot of the screen')}</small>
-                </span>
-                <button class={`switch ${prefs.bugButton ? 'on' : ''}`} role="switch" aria-checked={prefs.bugButton} onClick={() => setPrefs({ bugButton: !prefs.bugButton })}>
-                  <i />
-                </button>
+                <div class="setting wide-only">
+                  <span>
+                    {t('Layout')}
+                    <small class="muted">{t('Puts every panel back in its place and size')}</small>
+                  </span>
+                  <button class="ghost" disabled={!prefs.layout && !prefs.windows} onClick={resetLayout}>
+                    {t('Reset')}
+                  </button>
+                </div>
               </div>
-              <div class="setting wide-only">
-                <span>
-                  {t('Free windows')}
-                  <small class="muted">{t('Expert mode: move and resize panels anywhere, they may overlap')}</small>
-                </span>
-                <button class={`switch ${prefs.freeWindows ? 'on' : ''}`} role="switch" aria-checked={prefs.freeWindows} onClick={() => setPrefs({ freeWindows: !prefs.freeWindows })}>
-                  <i />
-                </button>
-              </div>
-              <div class="setting wide-only">
-                <span>
-                  {t('Layout')}
-                  <small class="muted">{t('Puts every panel back in its place and size')}</small>
-                </span>
-                <button class="ghost" disabled={!prefs.layout && !prefs.windows} onClick={resetLayout}>
-                  {t('Reset')}
-                </button>
-              </div>
-              <button class="setting" onClick={() => open('appearance')}>
-                <span>{t('Appearance')}</span>
-                <span class="muted">{THEMES.find(([id]) => id === prefs.theme)?.[1]}</span>
+              {local && <button class="box row-item" onClick={() => open('setup')}>
+                <span class="tile"><Laptop size={16} /></span>
+                <div><b>{t('First launch')}</b><small class="muted">{t('Agents, project and phone')}</small></div>
                 <ChevronRight size={15} />
-              </button>
-              <button class="setting wide-only" onClick={() => open('shortcuts')}>
-                <span>{t('Keyboard shortcuts')}</span>
-                <span class="muted">{Object.keys(prefs.shortcuts).length ? t('{n} set', { n: Object.keys(prefs.shortcuts).length }) : t('None set')}</span>
-                <ChevronRight size={15} />
-              </button>
-              {local && <RelayRow onClose={onClose} />}
-            </div>
-          </details>
-          <details class="box" open>
-            <summary>
-              <span class="tile">
-                <MessageSquare size={16} />
-              </span>
-              {t('Community')} <ChevronDown size={16} class="chev" />
-            </summary>
-            <div class="box-body">
+              </button>}
+            </>}
+            {active === 'appearance' && <AppearanceMenu />}
+            {active === 'agents' && <Agents local={local} cloud={local && !!me.cloud} />}
+            {active === 'voice' && local && <VoiceInput />}
+            {active === 'devices' && local && <Devices />}
+            {active === 'community' && <div class="box box-body">
               <button class="ghost wide" onClick={() => open('feedback')}>
                 <MessageSquare size={15} /> {t('Send feedback')}
               </button>
@@ -857,8 +808,8 @@ export function AccountDialog({ me, projects, toggleAwake, open, onClose }: { me
                   {t('Report an issue')} <ArrowUpRight size={14} />
                 </a>
               </div>
-            </div>
-          </details>
+            </div>}
+          </div>}
         </div>
         <footer class="dialog-foot">
           <PleasanceFooter />

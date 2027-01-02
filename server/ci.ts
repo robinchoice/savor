@@ -6,8 +6,47 @@ import path from 'node:path'
 import { BIN, command } from './config.js'
 import { emit } from './events.js'
 import * as store from './store.js'
+import { git } from './git.js'
 
 export interface Run { databaseId: number; name: string; workflowName: string; status: string; conclusion: string; url: string }
+
+interface Listing {
+  number: number
+  title: string
+  updatedAt: string
+  author: { login: string } | null
+  body: string
+  baseRefName?: string
+  headRefName?: string
+  isDraft?: boolean
+  checks?: string
+}
+
+// Only the project's own GitHub origin. Neither the host nor the repository comes from the client.
+export async function githubItems(cwd: string) {
+  let repo: string | undefined
+  try {
+    const origin = git(cwd, 'config', '--local', '--get', 'remote.origin.url')
+    repo = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(origin)?.[1]
+  } catch {}
+  if (!repo || /^\.+$/.test(repo.split('/')[1])) return { repo: null, items: [] }
+  const [owner, name] = repo.split('/')
+  const fields = 'number title updatedAt author { login } body'
+  const open = 'first:30, states:[OPEN], orderBy:{field:UPDATED_AT, direction:DESC}'
+  const query = `query($owner:String!, $name:String!) {
+    repository(owner:$owner, name:$name) {
+      issues(${open}) { nodes { ${fields} } }
+      pullRequests(${open}) { nodes {
+        ${fields} headRefName baseRefName isDraft
+        commits(last:1) { nodes { commit { statusCheckRollup { state } } } }
+      } }
+    }
+  }`
+  const items = await gh<Listing[]>(cwd, ['api', 'graphql', '--hostname', 'github.com', '-f', `query=${query}`, '-f', `owner=${owner}`, '-f', `name=${name}`,
+    '--jq', '.data.repository | (.issues.nodes + .pullRequests.nodes) | map(.body = (.body // "")[:4000] | .checks = .commits.nodes[0].commit.statusCheckRollup.state | del(.commits))'])
+  items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+  return { repo, items }
+}
 
 export function runsOf(cwd: string, sha: string) {
   return gh<Run[]>(cwd, ['run', 'list', '--commit', sha, '--json', 'databaseId,name,workflowName,status,conclusion,url', '--limit', '50'])

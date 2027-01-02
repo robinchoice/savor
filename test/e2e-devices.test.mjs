@@ -118,6 +118,7 @@ test('a device this computer lets let others in allows them for a while, without
     const tab = await context.newPage()
     await tab.goto(base)
     await tab.click('button.account')
+    await tab.click('.settings-nav button:has-text("General")')
     await tab.click('text=Let another device in')
     const code = await tab.locator('.pairing b.mono').textContent()
     const fromUi = pair(code, 'CI hotel PC')

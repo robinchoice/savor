@@ -39,6 +39,11 @@ if (login) {
 } else {
   const file = process.env.FAKE_AGENT_LOG + '.gh.json'
   const data = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {}
+  if (args[0] === 'api' && args[1] === 'graphql') {
+    if (args[args.indexOf('--hostname') + 1] !== 'github.com' || !args.includes('owner=octo') || !args.includes('name=shop')) process.exit(1)
+    console.log(JSON.stringify([...data.issue, ...data.pr]))
+    process.exit(0)
+  }
   if (args[1] === 'view') {
     console.log(JSON.stringify({ jobs: data.jobs?.[args[2]] ?? [] }))
     process.exit(0)

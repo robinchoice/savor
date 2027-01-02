@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks'
 import { ExternalLink, FolderGit2, GitBranch } from 'lucide-preact'
-import { api, go, type Project } from './api'
+import { api, go, type AgentConfig, type Project } from './api'
 import { t } from './i18n'
 
 // Signing Claude Code, Codex and gh in from Savor (server/signin.ts): the link opens on this device, the
@@ -110,7 +110,7 @@ export function GitHubRow({ gh, onDone }: { gh?: GitHub; onDone: () => void }) {
 
 interface Repo { name: string; description: string; private: boolean; updated: string }
 // Picks a repository of the GitHub account and clones it into the projects folder as a project.
-export function CloneRepo({ onAdded, onCancel }: { onAdded: () => void; onCancel: () => void }) {
+export function CloneRepo({ onAdded, onCancel, setupAgent }: { onAdded: () => void; onCancel: () => void; setupAgent?: AgentConfig }) {
   const [gh, reload] = useGitHub()
   const [list, setList] = useState<Repo[]>()
   const [filter, setFilter] = useState('')
@@ -123,7 +123,7 @@ export function CloneRepo({ onAdded, onCancel }: { onAdded: () => void; onCancel
     setCloning(repo)
     setError('')
     try {
-      const p = await api<Project>('POST', '/projects/clone', { repo })
+      const p = await api<Project>('POST', '/projects/clone', { repo, setupAgent })
       onAdded()
       go(`/p/${p.id}`)
     } catch (err) {

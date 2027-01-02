@@ -71,6 +71,13 @@ const pickedContext = (picked: Picked[]) =>
 
 // The composer on screen for each draft.
 const composers = new Map<string, { insert: (text: string) => void; setText: (text: string) => void }>()
+const newDraftKey = (pid: string) => `savor-draft:new:${pid}`
+
+export function openDraft(pid: string, text: string) {
+  const key = newDraftKey(pid)
+  localStorage.setItem(key, [localStorage.getItem(key)?.trimEnd(), text].filter(Boolean).join('\n\n'))
+  go(`/p/${pid}/new`)
+}
 const append = (text: string, s: string) => (text && !text.endsWith(' ') ? text + ' ' : text) + s + ' '
 
 // Text quoted from the context menu goes to the composer on screen, or waits until one shows.
@@ -84,7 +91,7 @@ export function quoteInComposer(text: string, show: () => void) {
 
 export function Composer(props: Props) {
   // What was typed but not sent stays with its conversation.
-  const draftKey = `savor-draft:${props.threadId ?? `new:${props.project.id}`}`
+  const draftKey = props.threadId ? `savor-draft:${props.threadId}` : newDraftKey(props.project.id)
   const [text, setText] = useState(() => localStorage.getItem(draftKey) ?? '')
   // Saved in the same tick as the keystroke: leaving the conversation right away must not lose it.
   useLayoutEffect(() => (text ? localStorage.setItem(draftKey, text) : localStorage.removeItem(draftKey)), [text])

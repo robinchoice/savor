@@ -1,9 +1,10 @@
 import './monitoring'
 import { Fragment, render } from 'preact'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { ArrowDownAZ, Coffee, Download, Lock, FolderOpen, Monitor, Pin, PinOff, RefreshCw, Search, Files as FilesIcon, MessageSquare, Moon, Server, SlidersHorizontal, SquareKanban, Sun, Workflow as WorkflowIcon, ChevronDown, Inbox, Laptop, Layers, LayoutList, Smartphone, X, CalendarCheck, FileDown, MoreHorizontal, SquareTerminal, GraduationCap } from 'lucide-preact'
+import { ArrowDownAZ, GitBranch, Coffee, Download, Lock, FolderOpen, Monitor, Pin, PinOff, RefreshCw, Search, Files as FilesIcon, MessageSquare, Moon, Server, SlidersHorizontal, SquareKanban, Sun, Workflow as WorkflowIcon, ChevronDown, Inbox, Laptop, Layers, LayoutList, Smartphone, X, CalendarCheck, FileDown, MoreHorizontal, SquareTerminal, GraduationCap } from 'lucide-preact'
 import { api, avatarStyle, cap, connectEvents, desktop, go, initial, lastThreadKey, Unauthorized, useApi, useEvent, type Me, type Project } from './api'
 import { ContextActions, Conversations } from './Conversations'
+import { GitHub } from './GitHub'
 import { FilesView } from './Files'
 import { WorkflowButtons, Workflows } from './Workflows'
 import { ExportView, TodayView } from './Workspace'
@@ -162,6 +163,7 @@ function App() {
   else if (project) {
     if (section === 'files') main = <FilesView key={project.id} project={project} rest={rest} />
     else if (section === 'workflows') main = <Workflows key={project.id} project={project} rest={rest} />
+    else if (section === 'github' && !project.type) main = <GitHub key={project.id} project={project} />
     else if (section === 'settings') main = <Settings key={project.id} project={project} me={me} />
     else if (section === 'export') main = <ExportView key={project.id} project={project} />
     else if (section === 'today') main = <TodayView key={project.id} project={project} />
@@ -261,7 +263,7 @@ function RestartBanner({ local }: { local: boolean }) {
 
 function TopBar({ projects, active, all, me, setMe }: { projects: Project[]; active?: Project; all: boolean; me: Me; setMe: (m: Me) => void }) {
   const [menu, setMenu] = useState<'projects' | 'appearance' | null>(null)
-  const [dialog, setDialog] = useState<'account' | 'feedback' | 'shortcuts' | null>(null)
+  const [dialog, setDialog] = useState<'account' | 'agents' | 'feedback' | 'setup' | 'shortcuts' | null>(null)
   const { theme, feedbackButton, bugButton } = usePrefs()
   const ThemeIcon = theme === 'system' ? Monitor : theme === 'dark' ? Moon : Sun
   const total = (k: keyof Project['counts']) => projects.reduce((n, p) => n + p.counts[k], 0)
@@ -279,7 +281,7 @@ function TopBar({ projects, active, all, me, setMe }: { projects: Project[]; act
   useEffect(() => setOrder(null), [projects])
   // A health warning in the status bar leads to the agents in this dialog.
   useEffect(() => {
-    const on = () => setDialog('account')
+    const on = () => setDialog('agents')
     addEventListener('savor-account', on)
     return () => removeEventListener('savor-account', on)
   }, [])
@@ -309,12 +311,6 @@ function TopBar({ projects, active, all, me, setMe }: { projects: Project[]; act
   }
   // A click outside a menu closes it, unless that click just opened the other menu.
   const closeMenu = (which: typeof menu) => setMenu((m) => (m === which ? null : m))
-  // Where the account dialog leads.
-  const open = (what: 'feedback' | 'appearance' | 'shortcuts') => {
-    setDialog(what === 'appearance' ? null : what)
-    if (what === 'appearance') setMenu(what)
-  }
-
   return (
     <header class="topbar">
       <a href="#/all" class="brand" title={t('All projects')}>
@@ -383,7 +379,8 @@ function TopBar({ projects, active, all, me, setMe }: { projects: Project[]; act
           {me.origin === 'local' ? 'S' : desktop ? <Laptop size={15} /> : <Smartphone size={15} />}
           <span class="online" />
         </button>
-        {dialog === 'account' && <AccountDialog me={me} projects={projects.length} toggleAwake={toggleAwake} open={open} onClose={() => setDialog(null)} />}
+        {dialog === 'setup' && <SetupWizard me={me} setMe={setMe} onClose={() => setDialog(null)} />}
+        {(dialog === 'account' || dialog === 'agents') && <AccountDialog me={me} project={active} agents={dialog === 'agents'} toggleAwake={toggleAwake} open={setDialog} onClose={() => setDialog(null)} />}
         {dialog === 'feedback' && <FeedbackDialog me={me} onClose={() => setDialog(null)} />}
         {dialog === 'shortcuts' && <ShortcutsDialog onClose={() => setDialog(null)} />}
         {bugButton && <BugButton me={me} />}
@@ -534,6 +531,7 @@ function SubBar({ project, projects, section, threadId }: { project: Project; pr
       {academic ? tab('t', t('Work'), GraduationCap, `#/p/${project.id}`, project.counts) : tab('t', t('Conversations'), MessageSquare, `#/p/${project.id}`, project.counts)}
       {tab('files', t('Files'), FilesIcon, `#/p/${project.id}/files`)}
       {tab('workflows', t('Workflows'), WorkflowIcon, `#/p/${project.id}/workflows`)}
+      {!project.type && tab('github', t('GitHub'), GitBranch, `#/p/${project.id}/github`, undefined, 'extra')}
       {academic && tab('export', t('Export'), FileDown, `#/p/${project.id}/export`, undefined, 'extra')}
       <ContextActions project={project} projects={projects} threadId={threadId} />
       <div class="subbar-right menu-anchor">
@@ -587,6 +585,7 @@ function MoreMenu({ project, procCount, openProcs, close }: { project: Project; 
           </button>
         </>
       )}
+      {!project.type && <a href={`#/p/${project.id}/github`} onClick={close}><GitBranch size={16} /> <span>{t('GitHub')}</span></a>}
       <a href={`#/p/${project.id}/settings`} onClick={close}><SlidersHorizontal size={16} /> <span>{t('Project settings')}</span></a>
     </div>
   )

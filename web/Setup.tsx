@@ -1,6 +1,7 @@
 import { useState } from 'preact/hooks'
-import { Archive, Check, Code, Copy, Folder, FolderGit2, GraduationCap, Plus, RefreshCw } from 'lucide-preact'
-import { agentFor, api, describeModel, desktop, effortLabel, fetchAgents, go, manualOnly, modelName, useAgents, type AgentConfig, type Me, type Project, type ProviderInfo } from './api'
+import { Archive, Check, Code, Copy, Folder, FolderGit2, GraduationCap, Plus, QrCode, RefreshCw } from 'lucide-preact'
+import { agentFor, api, describeModel, desktop, effortLabel, fetchAgents, go, manualOnly, useAgents, useApi, type AgentConfig, type Me, type Project, type ProviderInfo } from './api'
+import { PairDevice, type DeviceRow } from './Settings'
 import { ProviderIcon } from './Conversations'
 import { effortsOf } from './Composer'
 import { recipe } from './recipes'
@@ -131,8 +132,7 @@ const AREAS: [string, string][] = [
   ['projects', 'Projects'],
 ]
 
-// Start a new project or open a folder: in the Projects menu and in the last step of the setup.
-export function AddProject({ me, setMe, onAdded }: { me: Me; setMe: (m: Me) => void; onAdded: () => void }) {
+export function AddProject({ me, setMe, onAdded, setupAgent }: { me: Me; setMe: (m: Me) => void; onAdded: () => void; setupAgent?: AgentConfig }) {
   const [step, setStep] = useState<'new' | 'details' | 'open' | 'clone' | null>(null)
   const [template, setTemplate] = useState(CODE)
   const [academic, setAcademic] = useState({ author: '', question: '', kind: 'term-paper', language: lang, style: 'apa', format: 'docx', length: '', deadline: '' })
@@ -148,7 +148,7 @@ export function AddProject({ me, setMe, onAdded }: { me: Me; setMe: (m: Me) => v
         if (!confirm(t('Open {path} on {host} in Savor?', { path: body.path, host: me.host }))) return
         body.confirm = body.path
       }
-      const p = await api<Project>('POST', '/projects', body)
+      const p = await api<Project>('POST', '/projects', { ...body, setupAgent })
       if (body.create) setMe({ ...me, projectsDir: dir })
       // A project type brings its ROLE.md and workflows. Code starts with a conversation, the other types
       // get their folders from the answers in the form and open on their own tab.
@@ -195,7 +195,10 @@ export function AddProject({ me, setMe, onAdded }: { me: Me; setMe: (m: Me) => v
     }
     if (!desktop?.pickFolder) return setStep('open')
     const picked = await desktop.pickFolder()
-    if (picked) add({ path: picked })
+    if (!picked) return
+    if (!setupAgent) return add({ path: picked })
+    setPath(picked)
+    setStep('open')
   }
   const changeDir = async () => {
     if (!desktop?.pickFolder) return setEditDir(true)
@@ -351,13 +354,14 @@ export function AddProject({ me, setMe, onAdded }: { me: Me; setMe: (m: Me) => v
           </div>
         </form>
       ) : step === 'clone' ? (
-        <CloneRepo onAdded={onAdded} onCancel={() => setStep(null)} />
+        <CloneRepo setupAgent={setupAgent} onAdded={onAdded} onCancel={() => setStep(null)} />
       ) : step === 'open' ? (
         <form class="menu-form" onSubmit={(e) => (e.preventDefault(), add({ path }))}>
           <input autoFocus placeholder="/path/to/project" value={path} onInput={(e) => setPath(e.currentTarget.value)} />
           <button class="primary" disabled={!path.trim()}>
             <Plus size={15} /> {t('Add')}
           </button>
+          <button type="button" class="ghost" onClick={() => setStep(null)}>{t('Cancel')}</button>
         </form>
       ) : (
         <>
@@ -385,207 +389,160 @@ export function AddProject({ me, setMe, onAdded }: { me: Me; setMe: (m: Me) => v
   )
 }
 
-type Step = 'agents' | 'agent' | 'permissions' | 'shortcuts' | 'project'
-const STEPS: Record<Step, string> = { agents: t('Agents'), agent: t('Default agent'), permissions: t('Permissions'), shortcuts: t('Shortcuts'), project: t('First project') }
-// A Savor Cloud server is set up from a phone: its agents are signed in with buttons, the agent and how
-// much it may do are one step, and keyboard shortcuts wait for the settings.
-const DESKTOP: Step[] = ['agents', 'agent', 'permissions', 'shortcuts', 'project']
-const CLOUD: Step[] = ['agents', 'agent', 'project']
+function SetupPairing() {
+  const [open, setOpen] = useState(false)
+  const [devices] = useApi<DeviceRow[]>(open ? '/devices' : null, (e) => e.type === 'devices')
+  return (
+    <section>
+      <h3>{t('Pair a device')} <small class="muted">{t('Optional')}</small></h3>
+      <div class="box">
+        <button class="row-item" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <QrCode size={18} />
+          <div>
+            <b>{t('Pair your phone')}</b>
+            <small class="muted">{t('Through a relay or directly over Wi-Fi')}</small>
+          </div>
+        </button>
+        {open && <PairDevice devices={devices} />}
+        {devices?.map((device) => <div key={device.id} class="row-item"><Check size={16} class="ok" />{device.name}</div>)}
+      </div>
+    </section>
+  )
+}
 
-// First start on this computer: finds the agents, then asks which one new projects start with, how much
-// it may do alone, whether to start with keyboard shortcuts, and where to begin. Skipping keeps Savor's
-// defaults; This computer → Agents changes them later.
-export function SetupWizard({ me, setMe }: { me: Me; setMe: (m: Me) => void }) {
+export function SetupWizard({ me, setMe, onClose }: { me: Me; setMe: (m: Me) => void; onClose?: () => void }) {
   const found = useAgents()
   const [rechecked, setRechecked] = useState<ProviderInfo[]>()
   const agents = rechecked ?? found
   const recheck = async () => setRechecked((await fetchAgents(true)).filter(a => !manualOnly(a.id)))
   const [gh, reloadGh] = useGitHub(!!me.cloud)
-  const steps = me.cloud ? CLOUD : DESKTOP
-  const [step, setStep] = useState(0)
-  const at = steps[step]
-  const last = step === steps.length - 1
+  const [current] = useApi<AgentConfig>(onClose ? '/agent' : null, () => false)
   const [draft, setDraft] = useState<AgentConfig | null>(null)
   const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
   const installed = agents?.filter((a) => a.installed) ?? []
-  // Until something is picked: the first signed-in agent, in its recommended mode.
-  const first = installed.find((a) => a.signedIn) ?? (me.cloud ? undefined : (installed[0] ?? agents?.[0]))
+  const choices = installed.filter((a) => !me.cloud || a.signedIn)
   const fresh = (a: ProviderInfo): AgentConfig => ({ ...agentFor(a.id, a), permissionMode: RECOMMENDED[a.id] ?? a.defaultMode })
-  // In the cloud only a signed-in agent can be picked, also after going back to sign one out.
-  const picked = draft && (!me.cloud || installed.some((a) => a.id === draft.provider && a.signedIn)) ? draft : null
-  const agent = picked ?? (first && fresh(first))
-  const info = agents?.find((a) => a.id === agent?.provider)
+  const chosen = draft ?? current
+  const info = choices.find((a) => a.id === chosen?.provider) ?? choices.find((a) => a.signedIn) ?? choices[0]
+  const agent = info && (chosen?.provider === info.id ? chosen : fresh(info))
   const set = (patch: Partial<AgentConfig>) => agent && setDraft({ ...agent, ...patch })
-  const save = (body: Partial<AgentConfig>) =>
-    api<AgentConfig>('PUT', '/agent', body).then(
-      () => (setError(''), true),
-      (e) => (setError((e as Error).message), false),
-    )
-  const skip = async () => (await save({})) && setMe({ ...me, setup: false })
-  // The agent is saved with the step that asks how much it may do.
-  const next = async () => {
-    if ((at === 'permissions' || (me.cloud && at === 'agent')) && !(agent && (await save(agent)))) return
-    setStep(step + 1)
-  }
-  // In the cloud only installed agents show, and one has to be signed in to go on.
-  const listed = me.cloud ? installed : [...installed, ...(agents ?? []).filter((a) => !a.installed)]
-  const ready = me.cloud ? installed.some((a) => a.signedIn) : installed.length > 0
   const efforts = agent ? effortsOf(agent, info) : []
-  const suggested = Object.keys(usePrefs().shortcuts).length > 0
-
+  const modes = info?.modes.filter((m) => !HIDDEN_MODES.includes(m.id)) ?? []
+  const mode = modes.find((m) => m.id === agent?.permissionMode)
+  const shortcuts = usePrefs().shortcuts
+  const [suggested, setSuggested] = useState(Object.keys(shortcuts).length > 0)
+  const done = (skip = false) => {
+    if (!skip && suggested !== (Object.keys(shortcuts).length > 0)) setPrefs({ shortcuts: suggested ? STANDARD : {} })
+    if (onClose) onClose()
+    else setMe({ ...me, setup: false })
+  }
+  const finish = async (skip: boolean) => {
+    setSaving(true)
+    try {
+      if (!skip || !onClose) await api('PUT', '/agent', skip ? {} : agent)
+      done(skip)
+    } catch (e) {
+      setError(tx((e as Error).message))
+    } finally {
+      setSaving(false)
+    }
+  }
+  const ready = !!agent && (!onClose || !!current)
   return (
     <div class="overlay">
-      <div class="dialog setup-dialog">
+      <div class="dialog setup-dialog" role="dialog" aria-labelledby="setup-title">
         <div class="dialog-body">
-          <div class="setup-steps">
-            {steps.map((s, i) => (
-              <i key={s} class={i <= step ? 'on' : ''} />
-            ))}
-          </div>
-          <div class="setup-eyebrow">
-            {t('Step {n} of {total}', { n: step + 1, total: steps.length })} · {STEPS[at]}
-          </div>
-          {at === 'agents' && (
-            <>
-              <h2>{me.cloud ? t('Welcome to your Savor') : t('Welcome to Savor')}</h2>
-              <p class="muted">
-                {me.cloud
-                  ? t('Sign in to at least one agent with your plan. Savor runs on your own server, and the sign-in stays there.')
-                  : t('Savor runs the coding agents already on this computer. This is what it found:')}
-              </p>
+          <div class="row"><img class="logo" src="/icon.svg" alt="" /><span class="brandname">Savor</span><span class="spacer" /><small class="muted">{me.host}</small></div>
+          <h2 id="setup-title">{me.cloud ? t('Welcome to your Savor') : t('Welcome to Savor')}</h2>
+          <p class="muted">{me.cloud ? t('Sign in to at least one agent with your plan. Savor runs on your own server, and the sign-in stays there.') : t('Savor runs the coding agents already on this computer. This is what it found:')}</p>
+          <div class="setup-columns">
+            <section>
+              <h3>{t('Agents')}</h3>
               {!agents && <p class="muted">{t('Looking for agents…')}</p>}
               <div class="setup-list">
-                {listed.map((a) => (
-                  <AgentStatusRow key={a.id} agent={a} onSignedIn={recheck} />
-                ))}
+                {installed.map((a) => <AgentStatusRow key={a.id} agent={a} onSignedIn={recheck} />)}
                 {me.cloud && <GitHubRow gh={gh} onDone={reloadGh} />}
+                {!me.cloud && agents?.some((a) => !a.installed) && (
+                  <details class="box">
+                    <summary>{t('More agents')}</summary>
+                    {agents.filter((a) => !a.installed).map((a) => <AgentStatusRow key={a.id} agent={a} />)}
+                  </details>
+                )}
               </div>
               {agents && !me.cloud && !installed.some((a) => a.signedIn) && (
                 <InstallHelp system={me.system} claude={agents.find((a) => a.id === 'claude')} onCheck={recheck} />
               )}
-            </>
-          )}
-          {at === 'agent' && agent && info && (
-            <>
-              <h2>{t('Which agent should start?')}</h2>
-              <p class="muted">{t('New projects start with it. You can switch in any conversation.')}</p>
-              <div class="setup-list">
-                {installed.filter((a) => !me.cloud || a.signedIn).map((a) => (
-                  <button key={a.id} class={`setting agent-status agent-pick ${agent.provider === a.id ? 'selected' : ''}`} onClick={() => a.id !== agent.provider && setDraft(fresh(a))}>
-                    <ProviderIcon provider={a.id} size={16} />
+              {agent && info && (
+                <div class="box setup-options">
+                  <label class="setting">
+                    <span>{t('Default agent')}</span>
+                    <select value={info.id} onChange={(e) => setDraft(fresh(choices.find((a) => a.id === e.currentTarget.value)!))}>
+                      {choices.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                    </select>
+                  </label>
+                  <label class="setting">
                     <span>
-                      <b>{a.name}</b>
-                      <small class="muted">{[a.version, a.account].filter(Boolean).join(' · ')}</small>
+                      {t('Permissions')}
+                      <small class={mode?.unsafe ? 'warn' : 'muted'}>{mode?.unsafe ? t('Isolated machines only') : mode && t(mode.detail)}</small>
                     </span>
-                    <span class={a.signedIn ? 'ok' : a.signedIn === false ? 'warn' : 'muted'}>{agentStatus(a)}</span>
-                  </button>
-                ))}
-              </div>
-              {me.cloud && (
-                <>
-                  <h3>{t('How much may the agent do on its own?')}</h3>
-                  <ModeCards agent={agent} info={info} onPick={(permissionMode) => set({ permissionMode })} />
-                  <small class="muted">{t('Model, effort and permissions can change in every conversation.')}</small>
-                </>
-              )}
-              {!me.cloud && info.models.length > 0 && (
-                <label class="setting">
-                  <span>{t('Model')}</span>
-                  <select value={agent.model} onChange={(e) => set({ model: e.currentTarget.value })}>
-                    {!info.models.some((m) => m.id === '') && <option value="">{t('Default')}</option>}
-                    {info.models.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.id ? describeModel(m).name : t(m.label)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              {!me.cloud && efforts.length > 0 && (
-                <div class="setting">
-                  <span>
-                    {t('Effort')}
-                    <small class="muted">{t('Higher thinks longer and uses your limits faster')}</small>
-                  </span>
-                  <div class="ap-effort" role="radiogroup" aria-label={t('Reasoning effort')}>
-                    {efforts.map((e) => (
-                      <button key={e} role="radio" aria-checked={agent.reasoning === e} class={agent.reasoning === e ? 'selected' : ''} onClick={() => set({ reasoning: e })}>
-                        {effortLabel(e)}
-                      </button>
-                    ))}
-                  </div>
+                    <select value={agent.permissionMode} onChange={(e) => set({ permissionMode: e.currentTarget.value })}>
+                      {modes.map((m) => <option key={m.id} value={m.id}>{t(m.label)}</option>)}
+                    </select>
+                  </label>
+                  {!me.cloud && (
+                    <>
+                      <label class="setting">
+                        <span>{t('Keyboard shortcuts')}<small class="muted">{t('Use Savor\'s suggestions')}</small></span>
+                        <input type="checkbox" checked={suggested} onChange={(e) => setSuggested(e.currentTarget.checked)} />
+                      </label>
+                      {(info.models.length > 0 || efforts.length > 0) && (
+                        <details>
+                          <summary>{t('Model')} · {t('Effort')}</summary>
+                          {info.models.length > 0 && (
+                            <label class="setting">
+                              <span>{t('Model')}</span>
+                              <select value={agent.model} onChange={(e) => {
+                                const model = e.currentTarget.value
+                                const allowed = effortsOf({ ...agent, model }, info)
+                                set({ model, reasoning: allowed.includes(agent.reasoning) ? agent.reasoning : '' })
+                              }}>
+                                {!info.models.some((m) => m.id === '') && <option value="">{t('Default')}</option>}
+                                {info.models.map((m) => <option key={m.id} value={m.id}>{m.id ? describeModel(m).name : t(m.label)}</option>)}
+                              </select>
+                            </label>
+                          )}
+                          {efforts.length > 0 && (
+                            <label class="setting">
+                              <span>{t('Effort')}</span>
+                              <select value={agent.reasoning} onChange={(e) => set({ reasoning: e.currentTarget.value })}>
+                                <option value="">{t('Default')}</option>
+                                {efforts.map((e) => <option key={e} value={e}>{effortLabel(e)}</option>)}
+                              </select>
+                            </label>
+                          )}
+                        </details>
+                      )}
+                    </>
+                  )}
                 </div>
               )}
-            </>
-          )}
-          {at === 'permissions' && agent && info && (
-            <>
-              <h2>{t('How much may the agent do on its own?')}</h2>
-              <p class="muted">{t('Fewer questions mean faster work, but less control. Each conversation can still switch.')}</p>
-              {info.modes.filter((m) => !HIDDEN_MODES.includes(m.id)).length < 2 ? (
-                <p class="muted">{t('{name} takes its permissions from its own settings.', { name: info.name })}</p>
-              ) : (
-                <ModeCards agent={agent} info={info} onPick={(permissionMode) => set({ permissionMode })} />
-              )}
-            </>
-          )}
-          {at === 'shortcuts' && (
-            <>
-              <h2>{t('Keyboard shortcuts?')}</h2>
-              <p class="muted">{t('Savor starts without any, so you can choose your own. This computer › App settings › Keyboard shortcuts changes them any time.')}</p>
-              <div class="mode-cards" role="radiogroup" aria-label={t('Keyboard shortcuts')}>
-                <button role="radio" aria-checked={!suggested} class={`mode-card ${suggested ? '' : 'selected'}`} onClick={() => setPrefs({ shortcuts: {} })}>
-                  <b>{t('Start without')}</b>
-                  <small>{t('Set the keys you want yourself.')}</small>
-                </button>
-                <button role="radio" aria-checked={suggested} class={`mode-card ${suggested ? 'selected' : ''}`} onClick={() => setPrefs({ shortcuts: STANDARD })}>
-                  <b>{t('Use Savor\'s suggestions')}</b>
-                  <small>{t('J and K for next and back, C for a new conversation, / for the composer, ? shows them all.')}</small>
-                </button>
-              </div>
-            </>
-          )}
-          {at === 'project' && agent && info && (
-            <>
-              <h2>{t('Where do you want to start?')}</h2>
-              <p class="muted">
-                {t('A project is a folder. Conversations, documents and workflows live in its .savor/ directory.')}
-              </p>
-              <div class="setup-project">
-                <AddProject me={me} setMe={setMe} onAdded={() => setMe({ ...me, setup: false })} />
-              </div>
-              <div class="box setup-summary">
-                <div class="setting">
-                  <span class="muted">{t('Agent')}</span>
-                  <b>
-                    {info.name} · {modelName(agent, info)}
-                    {agent.reasoning && ` · ${effortLabel(agent.reasoning)}`}
-                  </b>
+            </section>
+            <div class="setup-side">
+              <section>
+                <h3>{t('First project')}</h3>
+                <div class="setup-project">
+                  {ready ? <AddProject me={me} setMe={setMe} setupAgent={agent} onAdded={done} /> : <small class="muted">{t('Choose an agent first.')}</small>}
                 </div>
-                <div class="setting">
-                  <span class="muted">{t('Permissions')}</span>
-                  <b>{t(info.modes.find((m) => m.id === agent.permissionMode)?.label ?? "")}</b>
-                </div>
-              </div>
-            </>
-          )}
+              </section>
+              {!me.cloud && <SetupPairing />}
+            </div>
+          </div>
           {error && <p class="error-text">{error}</p>}
         </div>
         <div class="dialog-foot">
-          <button class="ghost" onClick={last ? () => setMe({ ...me, setup: false }) : skip}>
-            {last ? t('Later') : t('Skip setup')}
-          </button>
-          <span class="spacer" />
-          {step > 0 && (
-            <button class="ghost" onClick={() => setStep(step - 1)}>
-              {t('Back')}
-            </button>
-          )}
-          {!last && (
-            <button class="primary" disabled={!agent || !ready} onClick={next}>
-              {t('Continue')}
-            </button>
-          )}
+          <button class="ghost" disabled={saving} onClick={() => finish(true)}>{onClose ? t('Cancel') : t('Skip setup')}</button>
+          <button class="primary" disabled={saving || !ready} onClick={() => finish(false)}>{onClose ? t('Save') : t('Start')}</button>
         </div>
       </div>
     </div>

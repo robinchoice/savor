@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import { Download, Smartphone, Trash2, X } from 'lucide-preact'
 import { agentFor, api, desktop, formatDay, go, PROVIDER_NAMES, DEFAULT_PROVIDERS, useApi, useAgents, type ImportableSession, type Me, type Project, type Thread } from './api'
 import { loadProfiles, pairThroughRelay, probePairing, switchProfile } from './transport'
@@ -355,36 +355,107 @@ export function PairingCode({ pairing }: { pairing: Pairing }) {
 // A device let in from afar, with when its time is up and who let it in.
 const temporary = (d: DeviceRow) =>
   d.addedBy ? t('in until {time}, let in by {name}', { time: new Date(d.expiresAt!).toLocaleString(), name: d.addedBy }) : t('in until {time}', { time: new Date(d.expiresAt!).toLocaleString() })
-export interface RelayState { url: string | null; enabled: boolean; state: 'off' | 'connecting' | 'online' | 'error'; error?: string; id?: string }
+interface RelayState { url: string | null; enabled: boolean; state: 'off' | 'connecting' | 'online' | 'error'; error?: string; id?: string }
 
-export const RELAY_LABEL = { off: t('Off'), connecting: t('Connecting…'), online: t('Connected'), error: t('Not connected') }
+const RELAY_LABEL = { off: t('Off'), connecting: t('Connecting…'), online: t('Connected'), error: t('Not connected') }
 
+
+export function PairDevice({ devices }: { devices?: DeviceRow[] }) {
+  const form = useRef<HTMLDivElement>(null)
+  const [relay, , loadError] = useApi<RelayState>('/relay', (e) => e.type === 'devices')
+  const [address, reload, addressError] = useApi<{ url: string | null; fallback: string }>('/devices/address', () => false)
+  const [direct, setDirect] = useState(false)
+  const [draft, setDraft] = useState<string>()
+  const [pairing, setPairing] = useState<Pairing>()
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    const node = pairing ? form.current?.querySelector('.pairing') : form.current
+    node?.scrollIntoView({ block: 'nearest' })
+  }, [!!relay && !!address, direct, pairing])
+  useEffect(() => setPairing(undefined), [devices?.length, relay?.url, relay?.state, address?.url])
+  useEffect(() => {
+    if (!pairing) return
+    const id = setTimeout(() => setPairing(undefined), Date.parse(pairing.expiresAt) - Date.now())
+    return () => clearTimeout(id)
+  }, [pairing])
+  if (loadError || addressError) return <div class="error-text">{tx((loadError ?? addressError)!.message)}</div>
+  if (!relay || !address) return <small>{t('Looking…')}</small>
+  const saved = (direct ? address.url : relay.url) ?? ''
+  const url = draft ?? saved
+  const changed = url !== saved
+  const target = URL.parse(url || address.fallback)
+  const reachable = target && /^https?:$/.test(target.protocol) && !target.username && !target.password && !target.hash && !target.search
+    && !/^(?:localhost\.?|127\..*|0\.0\.0\.0|\[::1?\])$/.test(target.hostname)
+  const run = async (action: 'connect' | 'off' | 'save' | 'pair') => {
+    setBusy(true)
+    setPairing(undefined)
+    setError('')
+    try {
+      if (action === 'pair') {
+        const code = await api<Pairing>('POST', '/devices/pairing')
+        if (!direct && !code.relayUrl) setError(t('Not connected'))
+        else setPairing(direct ? { ...code, relayUrl: null } : code)
+      } else {
+        if (action === 'save') {
+          await api('PUT', '/devices/address', { url })
+          await reload()
+        } else await api('PUT', '/relay', { url, enabled: action === 'connect' })
+        setDraft(undefined)
+      }
+    } catch (e) {
+      setError(tx((e as Error).message))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div class="pair-device" ref={form}>
+      <div class="segmented">
+        {[t('Via relay'), t('Direct')].map((label, i) => (
+          <button key={i} disabled={busy} class={direct === !!i ? 'selected' : ''} aria-pressed={direct === !!i} onClick={() => {
+            setDirect(!!i)
+            setDraft(undefined)
+            setPairing(undefined)
+            setError('')
+          }}>{label}</button>
+        ))}
+      </div>
+      <small class="muted">{direct
+        ? t('Without a relay, the device has to reach this computer directly: same network, or a VPN such as Tailscale.')
+        : t('Use a relay you trust, or enter your own relay URL.')}</small>
+      <label>
+        {direct ? t('Address of this computer for paired devices') : t('Relay URL')}
+        {direct && <small class="muted">{t('e.g. the HTTPS address {command} gives it, or its LAN address with Savor started as SAVOR_HOST=0.0.0.0', { command: `tailscale serve ${new URL(address.fallback).port}` })}</small>}
+        <input disabled={busy || (!direct && relay.enabled)} placeholder={direct ? address.fallback : 'https://relay.example.com'} value={url} onInput={(e) => {
+          setDraft(e.currentTarget.value)
+          setPairing(undefined)
+        }} />
+      </label>
+      <div class="row">
+        {direct ? changed && <button class="ghost" disabled={busy} onClick={() => run('save')}>{t('Save')}</button> : (
+          <>
+            <button class="ghost" disabled={busy || !url.trim()} onClick={() => run(relay.enabled ? 'off' : 'connect')}>{relay.enabled ? t('Turn off') : t('Connect')}</button>
+            <span class={`relay-state ${relay.state}`}><i />{RELAY_LABEL[relay.state]}{relay.state === 'error' && relay.error && ` · ${relay.error}`}</span>
+          </>
+        )}
+        {direct && !reachable && <small class="muted">{t('Enter an address this phone can reach instead of localhost.')}</small>}
+        {!changed && (direct ? reachable : relay.state === 'online') && (
+          <button class="primary" disabled={busy || !devices} onClick={() => run('pair')}><Smartphone size={15} />{t('Show QR code')}</button>
+        )}
+      </div>
+      {error && <div class="error-text">{error}</div>}
+      {pairing && <PairingCode pairing={pairing} />}
+    </div>
+  )
+}
 
 export function Devices() {
   const [devices] = useApi<DeviceRow[]>('/devices', (e) => e.type === 'devices')
-  const [relay] = useApi<RelayState>('/relay', (e) => e.type === 'devices')
-  const [relayUrl, setRelayUrl] = useState<string | null>(null)
   const [error, setError] = useState('')
-  const [pairing, setPairing] = useState<Pairing | null>(null)
-  const [address, setAddress] = useState<{ url: string | null; fallback: string } | null>(null)
-  const [addressDraft, setAddressDraft] = useState<string | null>(null)
   const [shortcutName, setShortcutName] = useState(t('iPhone shortcut'))
   const [shortcutToken, setShortcutToken] = useState<string | null>(null)
   const [creatingToken, setCreatingToken] = useState(false)
-  useEffect(() => void api('GET', '/devices/address').then(setAddress), [])
-  // Allowing a device voids every open code, so the QR code goes too.
-  useEffect(() => setPairing(null), [devices?.length])
-  const saveAddress = async () => {
-    try {
-      setAddress(await api('PUT', '/devices/address', { url: addressDraft ?? '' }))
-      setAddressDraft(null)
-      setPairing(null)
-      setError('')
-    } catch (e) {
-      setError((e as Error).message)
-    }
-  }
-
   const revoke = (d: DeviceRow) => confirm(t('Revoke access for {name}?', { name: d.name })) && api('DELETE', `/devices/${d.id}`)
   const createToken = async () => {
     setCreatingToken(true)
@@ -397,80 +468,18 @@ export function Devices() {
       setCreatingToken(false)
     }
   }
-  const saveRelay = async (enabled: boolean) => {
-    try {
-      await api('PUT', '/relay', { url: relayUrl ?? relay?.url ?? '', enabled })
-      setError('')
-    } catch (e) {
-      setError((e as Error).message)
-    }
-  }
   return (
     <div class="page">
       <div class="form">
         <h1>{t('Devices & remote access')}</h1>
-        <p class="muted">
-          {t('Pair your phone or another computer to use Savor remotely. Requests from paired devices are marked as remote, and agents treat them with extra care.')}
-        </p>
-
-        <h2>{t('Relay')}</h2>
-        <p class="muted">
-          {t('A relay lets paired devices reach this computer from anywhere, without a VPN or open ports. Traffic is end-to-end encrypted between the device and this computer; the relay only forwards ciphertext. The relay does serve the web app, so use one you trust or run your own')} (<code>npm run relay</code>).
-        </p>
-        <div class="row wide">
-          <label>
-            {t('Relay URL')}
-            <input placeholder="https://relay.example.com" value={relayUrl ?? relay?.url ?? ''} onInput={(e) => setRelayUrl(e.currentTarget.value)} />
-          </label>
-        </div>
-        <div class="row">
-          {relay?.enabled ? (
-            <button class="ghost" onClick={() => saveRelay(false)}>
-              {t('Turn off')}
-            </button>
-          ) : (
-            <button class="primary" onClick={() => saveRelay(true)}>
-              {t('Connect')}
-            </button>
-          )}
-          {relay && (
-            <span class={`relay-state ${relay.state}`}>
-              <i /> {RELAY_LABEL[relay.state]}
-              {relay.state === 'error' && relay.error ? ` · ${relay.error}` : ''}
-            </span>
-          )}
-        </div>
-        {error && <div class="error-text">{error}</div>}
-
+        <p class="muted">{t('Pair your phone or another computer to use Savor remotely. Requests from paired devices are marked as remote, and agents treat them with extra care.')}</p>
         <h2>{t('Pair a device')}</h2>
-        <p class="muted">
-          {relay?.state === 'online'
-            ? t('The QR code opens Savor through the relay.')
-            : t('Without a relay, the device has to reach this computer directly: same network, or a VPN such as Tailscale.')}
-        </p>
-        {relay?.state !== 'online' && (
-          <div class="row wide">
-            <label>
-              {t('Address of this computer for paired devices')}{' '}
-              <small class="muted">
-                {t('e.g. the HTTPS address {command} gives it, or its LAN address with Savor started as SAVOR_HOST=0.0.0.0', { command: `tailscale serve ${new URL(address?.fallback ?? 'http://localhost:4317').port}` })}
-              </small>
-              <input placeholder={address?.fallback ?? ''} value={addressDraft ?? address?.url ?? ''} onInput={(e) => setAddressDraft(e.currentTarget.value)} />
-            </label>
-            {addressDraft !== null && addressDraft !== (address?.url ?? '') && (
-              <button class="ghost" onClick={saveAddress}>
-                {t('Save')}
-              </button>
-            )}
-          </div>
-        )}
-        <div class="row">
-          <button class="primary" onClick={async () => setPairing(await api('POST', '/devices/pairing'))}>
-            <Smartphone size={15} /> {t('Pair a device')}
-          </button>
-        </div>
-        {pairing && <PairingCode pairing={pairing} />}
-
+        <PairDevice devices={devices} />
+        <details>
+          <summary>{t('Relay')}</summary>
+          <p class="muted">{t('A relay lets paired devices reach this computer from anywhere, without a VPN or open ports. Traffic is end-to-end encrypted between the device and this computer; the relay only forwards ciphertext. The relay does serve the web app, so use one you trust or run your own')} (<code>npm run relay</code>).</p>
+        </details>
+        {error && <div class="error-text">{error}</div>}
         <h2>{t('Shortcut token')}</h2>
         <p class="muted">{t('For iOS Shortcuts or other HTTP clients that reach this computer directly over your network or VPN. The token has the same access as a paired device. Revoke it in the device list below.')}</p>
         {shortcutToken ? (

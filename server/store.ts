@@ -504,7 +504,7 @@ export function projectsDir() {
   return dir.startsWith(home) ? '~/' + dir.slice(home.length) : dir
 }
 
-export function addProject(dir: string, name?: string): Project {
+export function addProject(dir: string, name?: string, setupAgent?: AgentConfig): Project {
   const abs = expand(dir)
   fs.mkdirSync(abs, { recursive: true })
   const s = state()
@@ -513,7 +513,7 @@ export function addProject(dir: string, name?: string): Project {
     name: name || path.basename(abs),
     path: abs,
     tint: TINTS[s.projects.length % TINTS.length],
-    agent: s.agent ?? defaultAgent(),
+    agent: setupAgent ?? s.agent ?? defaultAgent(),
     verbosity: 'medium' as const,
     paused: false,
     pinned: true,
@@ -521,10 +521,10 @@ export function addProject(dir: string, name?: string): Project {
     worktreeSetup: '',
   }
   writeJson(path.join(abs, '.savor', 'project.json'), project)
-  if (!s.projects.some((r) => r.id === project.id)) {
-    s.projects.push({ id: project.id, path: abs })
-    saveState(s)
-  }
+  const added = !s.projects.some((r) => r.id === project.id)
+  if (added) s.projects.push({ id: project.id, path: abs })
+  if (setupAgent) s.agent = setupAgent
+  if (added || setupAgent) saveState(s)
   return project
 }
 
