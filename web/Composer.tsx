@@ -1,6 +1,6 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { ArrowRight, ArrowUp, AtSign, CornerDownRight, Bookmark, Check, ChevronDown, Download, FileText, FolderGit2, GitBranch, ListPlus, MessageSquare, Mic, Paperclip, Plus, RotateCw, ShieldAlert, Sparkles, Split, Square, Workflow as WorkflowIcon, X, Zap, Crosshair, BookOpen, Rabbit } from 'lucide-preact'
-import { agentFor, api, returnSends, agentSummary, attachmentFromFile, describeModel, effortLabel, modelName, manualOnly, PROVIDER_NAMES, useAgents, useApi, DEFAULT_PROVIDERS, type ModelInfo, type AgentConfig, type Attachment, type Doc, type Project, type ProviderInfo, type Preset, type Skill, type Workflow } from './api'
+import { agentFor, api, go, returnSends, agentSummary, attachmentFromFile, describeModel, effortLabel, modelName, manualOnly, PROVIDER_NAMES, useAgents, useApi, DEFAULT_PROVIDERS, type ModelInfo, type AgentConfig, type Attachment, type Doc, type Project, type ProviderInfo, type Preset, type Skill, type Workflow } from './api'
 import { ProviderIcon } from './Conversations'
 import { useShortcut } from './Shortcuts'
 import { megabytes, ModelMissing, NothingHeard, record, type Recording, type VoiceModels } from './voice'
@@ -17,7 +17,7 @@ interface Props {
   agent: AgentConfig
   setAgent: (a: AgentConfig) => Promise<unknown> | void
   // `fast`: the fast lane answers, without waiting for the agent (quick).
-  onSend: (text: string, attachments: Attachment[], opts?: { fast: true; astra?: boolean }) => Promise<void> | void
+  onSend: (text: string, attachments: Attachment[], opts?: { fast: true; astra?: boolean }) => Promise<string | void>
   // Offers the fast lane: a quick answer from a fast model without tools, which passes on what needs the agent.
   quick?: boolean
   automatic?: boolean
@@ -31,10 +31,10 @@ interface Props {
   importText?: string
   onImport?: () => void
   picked?: Picked[]
-  clearPicked?: (i: number) => void // -1 clears all
+  clearPicked?: (items: Picked[]) => void
   // Line comments from the changes view go along with the next message.
   review?: ReviewComment[]
-  setReview?: (comments: ReviewComment[]) => void
+  removeReview?: (comments: ReviewComment[]) => void
   autoFocus?: boolean
   // Git runs in this conversation's worktree when it has one.
   threadId?: string
@@ -70,7 +70,7 @@ const pickedContext = (picked: Picked[]) =>
     .join('')
 
 // The composer on screen for each draft.
-const composers = new Map<string, (text: string) => void>()
+const composers = new Map<string, { insert: (text: string) => void; setText: (text: string) => void }>()
 const append = (text: string, s: string) => (text && !text.endsWith(' ') ? text + ' ' : text) + s + ' '
 
 // Text quoted from the context menu goes to the composer on screen, or waits until one shows.
@@ -104,7 +104,6 @@ export function Composer(props: Props) {
   const [error, setError] = useState('')
   const [voiceSetup, setVoiceSetup] = useState(false)
   const [voice, setVoice] = useState<VoiceAction>(null)
-  const [sendTranscript, setSendTranscript] = useState<SendOptions | false>(false)
   // What the running recording said so far.
   const [heard, setHeard] = useState('')
   // 'fan-add' adds an agent to a fan-out, `fan-<i>` changes its i-th agent.
@@ -204,7 +203,6 @@ export function Composer(props: Props) {
   // A side question (/btw) is answered next to the conversation, also while the agent works, and stays out of it.
   const [aside, setAside] = useState<{ question: string; answer?: string; error?: string } | null>(null)
   const ask = (question: string) => {
-    setText('')
     setAside({ question })
     const settle = (r: { answer?: string; error?: string }) => setAside((a) => (a?.question === question ? { question, ...r } : a))
     api<{ text: string }>('POST', `/projects/${props.project.id}/threads/${props.threadId}/btw`, { text: question }).then(
@@ -212,37 +210,47 @@ export function Composer(props: Props) {
       (e: Error) => settle({ error: e.message }),
     )
   }
-  const submit = async (steer = false, next = false) => {
+  const updateDraft = (value: string) => {
+    const current = composers.get(draftKey)
+    if (current) current.setText(value)
+    else if (value) localStorage.setItem(draftKey, value)
+    else localStorage.removeItem(draftKey)
+  }
+  const submit = (steer = false, next = false) => {
     if (!canSend) return
-    if (recording) return recording.finish(steer, next)
-    const btw = props.threadId && !answers && text.match(/^\/btw\s+(\S[\s\S]*)$/)?.[1].trim()
-    if (btw) return ask(btw)
     const size = files.reduce((sum, f) => sum + f.dataUrl.length, 0)
     if (size > MAX_ATTACHMENTS) return setError(t('The attachments are too large to send together ({size} MB, at most {max} MB). Send them in several messages.', { size: Math.ceil(size / 1024 ** 2), max: MAX_ATTACHMENTS / 1024 ** 2 }))
+    // Stop and send belongs to the conversation and input at the time of the click.
+    if (recording) return recording.finish((transcript) => send(steer, next, transcript))
+    void send(steer, next)
+  }
+  const send = async (steer: boolean, next: boolean, transcript?: string) => {
+    const message = transcript ? append(text, transcript) : text
+    const btw = props.threadId && !answers && message.match(/^\/btw\s+(\S[\s\S]*)$/)?.[1].trim()
+    // A side answer is visible only in this composer.
+    if (btw && transcript && !composerRef.current) return insertVoice(transcript)
+    if ((localStorage.getItem(draftKey) ?? '') === text) updateDraft('')
+    if (btw) return ask(btw)
     // Picked sources narrow a question, not an answer to the agent's own question.
-    const full = (text + pickedContext(props.picked ?? []) + reviewMessage(review) + (answers ? '' : focusContext(study?.focus ?? []))).trimStart()
-    setText('')
-    setFiles([])
-    props.clearPicked?.(-1)
+    const full = (message + pickedContext(props.picked ?? []) + reviewMessage(review) + (answers ? '' : focusContext(study?.focus ?? []))).trimStart()
+    setFiles((current) => current.filter((f) => !files.includes(f)))
+    if (props.picked?.length) props.clearPicked?.(props.picked)
     try {
       const attachments = files.map(({ name, dataUrl }) => ({ name, dataUrl }))
-      await (answers ? answers.send(full, attachments) : steer && props.onSteer ? props.onSteer(full, attachments) : props.onSend(full, attachments, quick && (!astra || full === text.trimStart()) ? { fast: true, astra } : undefined))
+      const path = await (answers ? answers.send(full, attachments) : steer && props.onSteer ? props.onSteer(full, attachments) : props.onSend(full, attachments, quick && (!astra || full === message.trimStart()) ? { fast: true, astra } : undefined))
       // Kept until the message is accepted, so a refused one doesn't lose them.
-      if (review.length) props.setReview?.([])
+      if (review.length) props.removeReview?.(review)
       setError('')
+      if (!composerRef.current) return
+      if (typeof path === 'string') go(path)
       if (next) props.onNext?.()
     } catch (e) {
-      // Give the input back when the server refuses it, e.g. a setting a paired device may not choose.
-      setText(text)
-      setFiles(files)
+      // Give the input back when the server refuses it, even after leaving the conversation.
+      updateDraft([message, localStorage.getItem(draftKey)].filter(Boolean).join('\n\n'))
+      setFiles((current) => [...files, ...current])
       setError((e as Error).message)
     }
   }
-  useLayoutEffect(() => {
-    if (!sendTranscript) return
-    setSendTranscript(false)
-    void submit(sendTranscript.steer, sendTranscript.next)
-  }, [sendTranscript])
   if (props.submitRef) props.submitRef.current = (next) => submit(false, next)
   const setAgent = (a: AgentConfig) => Promise.resolve(props.setAgent(a)).then(() => setError(''), (e: Error) => setError(e.message))
   // One step along the efforts the model offers, from the next turn on.
@@ -273,23 +281,14 @@ export function Composer(props: Props) {
     setPopover(null)
     ref.current?.focus()
   }
-  const insertRef = useRef(insert)
-  insertRef.current = insert
-  useEffect(() => {
-    const into = (s: string) => insertRef.current(s)
-    composers.set(draftKey, into)
-    return () => void (composers.get(draftKey) === into && composers.delete(draftKey))
+  useLayoutEffect(() => {
+    const current = { insert, setText }
+    composers.set(draftKey, current)
+    return () => void (composers.get(draftKey) === current && composers.delete(draftKey))
   }, [draftKey])
-  // Text from a recording that ends after this composer is gone goes to the one that shows its draft now, or into
-  // the draft.
-  const insertVoice = (s: string, send?: SendOptions) => {
-    if (send) {
-      setText((t) => append(t, s))
-      setSendTranscript(send)
-      return
-    }
-    const into = composers.get(draftKey)
-    if (into) into(s)
+  const insertVoice = (s: string) => {
+    const current = composers.get(draftKey)
+    if (current) current.insert(s)
     else localStorage.setItem(draftKey, append(localStorage.getItem(draftKey) ?? '', s))
   }
 
@@ -347,7 +346,7 @@ export function Composer(props: Props) {
           {props.picked?.map((p, i) => (
             <span key={i} class="chip-ctx" title={p.html}>
               <Crosshair size={13} /> {p.selector.split(' > ').slice(-1)[0]}
-              <button onClick={() => props.clearPicked?.(i)} aria-label={t('Remove')}>
+              <button onClick={() => props.clearPicked?.([p])} aria-label={t('Remove')}>
                 <X size={12} />
               </button>
             </span>
@@ -363,7 +362,7 @@ export function Composer(props: Props) {
           {review.map((c) => (
             <span key={c.id} class="chip-ctx" title={c.text}>
               <MessageSquare size={13} /> {c.path.split('/').pop()}:{c.lines.replace(' (removed)', '')}
-              <button onClick={() => props.setReview?.(review.filter((x) => x.id !== c.id))} aria-label={t('Remove')}>
+              <button onClick={() => props.removeReview?.([c])} aria-label={t('Remove')}>
                 <X size={12} />
               </button>
             </span>
@@ -558,10 +557,9 @@ export function Composer(props: Props) {
   )
 }
 
-type SendOptions = { steer: boolean; next: boolean }
-type VoiceAction = { finish: (steer: boolean, next: boolean) => void } | 'busy' | null
+type VoiceAction = { finish: (send: (text: string) => void) => void } | 'busy' | null
 
-function VoiceButton({ onAction, onText, onHeard, onError, onSetup, big }: { onAction: (action: VoiceAction) => void; onText: (s: string, send?: SendOptions) => void; onHeard: (s: string) => void; onError: (e: string) => void; onSetup: (open: boolean) => void; big?: boolean }) {
+function VoiceButton({ onAction, onText, onHeard, onError, onSetup, big }: { onAction: (action: VoiceAction) => void; onText: (s: string) => void; onHeard: (s: string) => void; onError: (e: string) => void; onSetup: (open: boolean) => void; big?: boolean }) {
   // 'failed': turning the recording into text failed, and it waits to be tried again or discarded.
   const [state, setState] = useState<'idle' | 'starting' | 'recording' | 'transcribing' | 'failed'>('idle')
   const [seconds, setSeconds] = useState(0)
@@ -593,7 +591,7 @@ function VoiceButton({ onAction, onText, onHeard, onError, onSetup, big }: { onA
       rec.current = recording
       onError('')
       onSetup(false)
-      onAction({ finish: (steer, next) => stop({ steer, next }) })
+      onAction({ finish: stop })
       setState('recording')
     } catch (e) {
       if (!mounted.current) return
@@ -603,7 +601,7 @@ function VoiceButton({ onAction, onText, onHeard, onError, onSetup, big }: { onA
       setState('idle')
     }
   }
-  const stop = async (send?: SendOptions) => {
+  const stop = async (deliver = onText) => {
     // While it turns into text, the recording is nobody else's to stop.
     const recording = rec.current
     if (!recording) return
@@ -614,7 +612,7 @@ function VoiceButton({ onAction, onText, onHeard, onError, onSetup, big }: { onA
     let failed = false
     try {
       const text = await recording.stop()
-      if (text) onText(text, mounted.current ? send : undefined)
+      if (text) deliver(text)
     } catch (e) {
       failed = !(e instanceof NothingHeard)
       if (mounted.current) onError((e as Error)?.message || t('Voice input failed.'))

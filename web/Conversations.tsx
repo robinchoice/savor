@@ -789,12 +789,11 @@ function NewConversation({ project }: { project: Project }) {
   const send = async (text: string, attachments: Attachment[], opts?: { fast: true; astra?: boolean }) => {
     if (fanout) {
       const [first] = await api<Thread[]>('POST', `/projects/${project.id}/fanout`, { text, attachments, agents: fanout })
-      go(`/p/${project.id}/fan/${first.fanout!.id}`)
-      return
+      return `/p/${project.id}/fan/${first.fanout!.id}`
     }
     const autoQuick = !opts && !chosen && agent === project.agent
     const t = await api<Thread>('POST', `/projects/${project.id}/threads`, { text, attachments, agent: chosen ?? project.agent, worktree, autoQuick, ...opts })
-    go(`/p/${project.id}/t/${t.id}`)
+    return `/p/${project.id}/t/${t.id}`
   }
   return (
     <section class="thread new-thread">
@@ -1122,9 +1121,9 @@ export function ThreadView({ project, threadId, back, next, siblings, plain }: {
       placeholder={floating ? t('Tell the agent what to change…') : busy ? t('Add a follow-up (queued until the agent is done)…') : t('Add a follow-up...')}
       draft={draft}
       picked={picked}
-      clearPicked={(i) => setPicked(i < 0 ? [] : picked.filter((_, j) => j !== i))}
+      clearPicked={(items) => setPicked((current) => current.filter((p) => !items.includes(p)))}
       review={review}
-      setReview={saveReview}
+      removeReview={(remove) => api('PUT', `${base}/review`, { remove })}
       compact={floating}
       answering={answering}
       submitRef={sendAnswers}

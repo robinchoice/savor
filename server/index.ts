@@ -781,10 +781,16 @@ route('GET', '/projects/:pid/threads/:tid/review', (params) => {
 })
 route('PUT', '/projects/:pid/threads/:tid/review', (params, b) => {
   const p = project(params)
-  if (!Array.isArray(b.comments)) throw new BadRequest('Send the comments as a list.')
-  store.saveReview(p, store.getThread(p, params.tid).id, b.comments)
+  const tid = store.getThread(p, params.tid).id
+  let comments = b.comments
+  if (Array.isArray(b.remove)) {
+    const removed = new Set(b.remove.map((c: unknown) => JSON.stringify(c)))
+    comments = store.readReview(p, tid).filter((c) => !removed.has(JSON.stringify(c)))
+  }
+  if (!Array.isArray(comments)) throw new BadRequest('Send the comments as a list.')
+  store.saveReview(p, tid, comments)
   emit({ type: 'review', projectId: p.id, threadId: params.tid })
-  return b.comments
+  return comments
 })
 route('POST', '/projects/:pid/threads/:tid/send-now', (params) => {
   agents.sendNow(project(params), params.tid)

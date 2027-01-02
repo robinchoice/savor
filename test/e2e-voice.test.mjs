@@ -51,6 +51,66 @@ test('regression: send stays disabled while dictating into an empty composer', a
   assert.equal(await page.inputValue('.composer textarea'), '')
 })
 
+async function stopAndSendBeforeTranscript() {
+  await page.fill('.composer textarea', 'Before')
+  await page.click('.voice button[title="Voice input"]')
+  await page.waitForSelector('.voice-heard >> text=Heard')
+  const gate = Promise.withResolvers()
+  await page.route('**/api/voice/transcribe', async (route) => {
+    await gate.promise
+    await route.fulfill({ json: { text: 'after' } })
+  })
+  await page.click('.composer .send[title="Stop and send"]')
+  return gate.resolve
+}
+
+test('regression: stop and send leaves a draft when switching conversations during transcription', async () => {
+  await newConversation()
+  const [, pid] = page.url().match(/#\/p\/([^/]+)/)
+  const thread = (await api('POST', `/projects/${pid}/threads`, { text: 'Other conversation' })).body
+  const finish = await stopAndSendBeforeTranscript()
+  await page.goto(`${base}/#/p/${pid}/t/${thread.id}`)
+  await page.waitForSelector('.thread-layout .composer textarea')
+  const other = page.url()
+  await page.fill('.composer textarea', 'Unrelated')
+  const sent = page.waitForResponse((r) => r.url().endsWith(`/api/projects/${pid}/threads`) && r.request().method() === 'POST', { timeout: 5000 })
+  finish()
+  const { id } = await (await sent).json()
+  await page.unroute('**/api/voice/transcribe')
+  const { messages } = (await api('GET', `/projects/${pid}/threads/${id}`)).body
+  assert.deepEqual(messages.filter((m) => m.kind === 'user').map((m) => m.text.trim()), ['Before after'])
+  assert.equal(page.url(), other)
+  assert.equal(await page.inputValue('.composer textarea'), 'Unrelated')
+  await page.fill('.composer textarea', '')
+  await newConversation()
+  assert.equal(await page.inputValue('.composer textarea'), '')
+})
+
+test('regression: returning during stop and send mixes a new draft into the recording', async () => {
+  const [, pid] = page.url().match(/#\/p\/([^/]+)/)
+  const thread = (await api('POST', `/projects/${pid}/threads`, { text: 'Original conversation' })).body
+  const url = `${base}/#/p/${pid}/t/${thread.id}`
+  const review = `/projects/${pid}/threads/${thread.id}/review`
+  const comment = { id: 'one', path: 'file.txt', lines: '1', text: 'First note' }
+  await api('PUT', review, { comments: [comment] })
+  await page.goto(url)
+  await page.waitForSelector('.msg.conclusion >> text=Echo: Original conversation')
+  await page.waitForSelector('.chip-ctx[title="First note"]')
+  const finish = await stopAndSendBeforeTranscript()
+  await newConversation()
+  await page.goto(url)
+  await page.waitForSelector('.thread-layout .composer textarea')
+  await page.fill('.composer textarea', 'Next thought')
+  await api('PUT', review, { comments: [{ ...comment, text: 'Edited note' }] })
+  finish()
+  await page.waitForSelector('.msg.conclusion >> text=Echo: Before after')
+  await page.unroute('**/api/voice/transcribe')
+  assert.equal(await page.locator('.msg.user').count(), 2)
+  assert.equal(await page.inputValue('.composer textarea'), 'Next thought')
+  await page.waitForSelector('.chip-ctx[title="Edited note"]')
+  assert.equal((await api('GET', review)).body[0].text, 'Edited note')
+})
+
 test('a long recording is transcribed in parts, settled at its quietest moment', async () => {
   await newConversation()
   await page.fill('.composer textarea', '')

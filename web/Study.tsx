@@ -115,7 +115,7 @@ function NewChat({ project }: { project: Project }) {
   const agent = chosen ?? freeAgent(project.agent, fallback)
   const send = async (text: string, attachments: Attachment[]) => {
     const th = await api<Thread>('POST', `/projects/${project.id}/threads`, { text, attachments, agent: chosen ?? project.agent })
-    go(`/p/${project.id}/t/${th.id}`)
+    return `/p/${project.id}/t/${th.id}`
   }
   return (
     <section class="thread new-thread">
