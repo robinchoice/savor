@@ -258,6 +258,19 @@ export function Composer(props: Props) {
       setError((e as Error).message)
     }
   }
+  // Starting the microphone can leave focus on the page when its button is disabled.
+  useLayoutEffect(() => {
+    if (!recording) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.repeat || e.defaultPrevented) return
+      if (e.target !== document.body && e.target !== composerRef.current?.querySelector('.voice button.recording')) return
+      if (document.querySelector('.overlay')) return
+      e.preventDefault()
+      submit(e.ctrlKey || e.metaKey, e.altKey)
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  })
   if (props.submitRef) props.submitRef.current = (next) => submit(false, next)
   const setAgent = (a: AgentConfig) => Promise.resolve(props.setAgent(a)).then(() => setError(''), (e: Error) => setError(e.message))
   // One step along the efforts the model offers, from the next turn on.
@@ -458,7 +471,7 @@ export function Composer(props: Props) {
               pickSkill(pick)
             } else if (slash !== null && e.key === 'Escape') {
               setSlashOpen(false)
-            } else if (e.key === 'Enter' && !e.shiftKey && (returnSends || e.ctrlKey || e.metaKey)) {
+            } else if (e.key === 'Enter' && !e.shiftKey && (recording || returnSends || e.ctrlKey || e.metaKey)) {
               e.preventDefault()
               submit(e.ctrlKey || e.metaKey, e.altKey)
             }

@@ -111,6 +111,18 @@ test('regression: returning during stop and send mixes a new draft into the reco
   assert.equal((await api('GET', review)).body[0].text, 'Edited note')
 })
 
+test('regression: Enter after clicking the microphone stops and sends the recording', async () => {
+  await newConversation()
+  await page.fill('.composer textarea', 'Draft')
+  await page.click('.voice button[title="Voice input"]')
+  await page.waitForSelector('.voice-heard >> text=Heard')
+  await page.keyboard.press('Shift+Enter')
+  assert.equal(await page.locator('.voice-time').count(), 1)
+  await page.keyboard.press('Enter')
+  await page.waitForSelector('.msg.conclusion >> text=Echo: Draft Heard')
+  assert.equal(await page.locator('.msg.user').count(), 1)
+})
+
 test('a long recording is transcribed in parts, settled at its quietest moment', async () => {
   await newConversation()
   await page.fill('.composer textarea', '')
@@ -220,7 +232,7 @@ test('voice input discards recordings and releases a microphone granted after na
   await page.fill('.composer textarea', 'Keep this draft')
   await page.click('.voice button[title="Voice input"]')
   await page.waitForSelector('.voice-time')
-  await page.click('.voice button[title="Discard the recording"]')
+  await page.press('.voice button[title="Discard the recording"]', 'Enter')
   await page.waitForSelector('.voice-time', { state: 'detached' })
   assert.equal(await page.inputValue('.composer textarea'), 'Keep this draft')
   await page.evaluate(() => {
